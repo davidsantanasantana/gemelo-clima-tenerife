@@ -103,6 +103,15 @@
   const mapa = L.map("mapa", { zoomControl: true, minZoom: 8, maxZoom: 16, preferCanvas: false,
     zoomSnap: 1 }).setView([28.29, -16.58], 10);
   mapa.getContainer().classList.add("atenuado");
+  // símbolos de estación que crecen con el zoom (pequeños con la isla entera, más grandes al acercarse)
+  const TAM_ZOOM = { 8: [6, 1.5, 9, .5], 9: [8, 1.5, 9.5, .6], 10: [10, 2, 10.5, .7], 11: [12, 2, 11.5, .85], 12: [14, 2.5, 12, 1] };
+  function tamSimbolos() {
+    const z = Math.max(8, Math.min(12, Math.round(mapa.getZoom())));
+    const [mk, b, fs, fl] = TAM_ZOOM[z], st = mapa.getContainer().style;
+    st.setProperty("--mk", mk + "px"); st.setProperty("--mkb", b + "px");
+    st.setProperty("--fs", fs + "px"); st.setProperty("--fl", fl);
+  }
+  mapa.on("zoomend", tamSimbolos); tamSimbolos();
   mapa.createPane("superficie").style.zIndex = 350;
 
   // ---- Fondos WMS oficiales: CNIG/IGN y GRAFCAN. Los nombres de capa se confirman leyendo
@@ -214,7 +223,9 @@
     createTile(coords, done) {
       const tile = document.createElement("canvas");
       tile.width = tile.height = 256;
-      obtenerDEM(coords.z, coords.x, coords.y).then(dem => {
+      // IDW directo: el MDT solo se descarga si se pide corrección altitudinal o sombreado
+      const usaMDT = (VARS[S.vari].lapse && $("chk-lapse").checked) || $("chk-relieve").checked;
+      (usaMDT ? obtenerDEM(coords.z, coords.x, coords.y) : Promise.resolve(null)).then(dem => {
         try { pintarTesela(tile, coords, dem); } catch (e) { console.error(e); }
         done(null, tile);
       });
@@ -249,7 +260,7 @@
     });
     const ctx = tile.getContext("2d");
     const img = ctx.createImageData(256, 256), D = img.data;
-    const paso = z >= 12 ? 2 : 4;
+    const paso = dem ? (z >= 12 ? 1 : 2) : 1;   // celdas de 1–2 px de pantalla
     const latC = mapa.unproject([ox + 128, oy + 128], z).lat;
     const mpp = 156543.03392 * Math.cos(latC * Math.PI / 180) / Math.pow(2, z);   // m/píxel
     const radioPx = 12000 / mpp;   // sin DEM: no extrapolar más de 12 km
@@ -269,7 +280,7 @@
           const dx = P[i].x - cx, dy = P[i].y - cy;
           const d2 = dx * dx + dy * dy + 1;
           if (d2 < dmin) dmin = d2;
-          const w = Math.exp(-Math.sqrt(d2) / Lpx) / d2;   // IDW (p=2) con decaimiento a ~15 km
+          const w = dem ? Math.exp(-Math.sqrt(d2) / Lpx) / d2 : 1 / d2;   // IDW p=2 (con MDT: decaimiento a ~15 km)
           sw += w; sv += w * P[i].v; sa += w * P[i].alt;
         }
         if (!dem && !anillosIsla && Math.sqrt(dmin) > radioPx) continue;
@@ -453,7 +464,7 @@
       const tt = c.raiz ? t * t : t;
       return c.dom[0] + (c.dom[1] - c.dom[0]) * tt;
     });
-    let nota = "";
+    let nota = $("chk-superficie").checked ? "IDW directo (potencia 2) entre estaciones" : "";
     if (S.vari === "ta" && $("chk-lapse").checked) nota = "Superficie reducida con −6,5 °C/km sobre el MDT";
     if (!c.sup) nota = "Sin superficie: la presión en estación depende de la cota";
     if (S.vari === "vmax" || S.vari === "vv") nota = "AgroCabildo: racha ≈ máx. de medias diezminutales";
