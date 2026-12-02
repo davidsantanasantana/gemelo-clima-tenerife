@@ -291,7 +291,9 @@ body[data-vista="estaciones"] .tabla-caja { max-height: none; }
 /* cámaras web */
 .ic-cam { background: var(--azul); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
 .pop-cam b { display: block; margin-bottom: 6px; font-size: 13px; }
-.pop-cam img { display: block; width: 100%; max-width: 320px; border-radius: 4px; }
+.pop-cam iframe { display: block; width: 100%; aspect-ratio: 16 / 10; border: 0; border-radius: 4px; background: #e9eef3; margin-top: 6px; }
+.pop-cam .sin-visor { padding: 30px 0; text-align: center; color: #5f6b7a; background: #f1f4f7; border-radius: 4px; margin-top: 6px; }
+.pop-cam .abrir { display: inline-block; margin-top: 8px; font-weight: 600; color: var(--azul); }
 .pop-cam .meta { color: var(--texto2, #5f6b7a); font-size: 11px; margin-top: 4px; }
 .pop-cam .credito { font-size: 10.5px; color: #5f6b7a; margin-top: 4px; }
 
@@ -299,5 +301,11 @@ body[data-vista="estaciones"] .tabla-caja { max-height: none; }
 @media (max-width: 760px) {
   .fila-paneles { grid-template-columns: 1fr; gap: 10px; }
   #kpis > .kpi { flex: 1 1 100%; }
-  #zona-mapa { height: 52vh; min-height: 300px; }
+  /* cuadro con la misma proporción que Tenerife (≈ 80 × 65 km) + franja de créditos: sin márgenes vacíos */
+  #zona-mapa { height: auto; aspect-ratio: 1 / 0.92; min-height: 300px; }
 }
+
+/* modo «Cámaras web»: solo el mapa base, la isla y las cámaras */
+.modo-camaras .leaflet-superficie-pane, .modo-camaras .leaflet-marker-pane, .modo-camaras .leaflet-tooltip-pane { display: none; }
+.lista-botones button.op-camaras { margin-top: 6px; }
+#leyenda .nota a { color: var(--azul); }

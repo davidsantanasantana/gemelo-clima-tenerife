@@ -5,11 +5,13 @@
 const VERSION = "__VERSION__";
 const C_APP = "app-" + VERSION, C_DATOS = "datos", C_TESELAS = "teselas";
 const MAX_TESELAS = 800;
-const APP = ["./", "index.html", "estilo.css", "app.js", "graficos.js", "config.js", "manifest.webmanifest",
+const V = "?v=" + VERSION;
+const APP = ["./", "index.html", "estilo.css" + V, "app.js" + V, "graficos.js" + V, "config.js" + V, "manifest.webmanifest",
   "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css", "iconos/icono-192.png"];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(C_APP).then(c => c.addAll(APP)).then(() => self.skipWaiting()));
+  // cache:"reload" salta la caché HTTP del navegador: nunca se mezclan ficheros de versiones distintas
+  e.waitUntil(caches.open(C_APP).then(c => c.addAll(APP.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("app-") && k !== C_APP).map(k => caches.delete(k))))
@@ -33,14 +35,17 @@ self.addEventListener("fetch", e => {
     }).catch(() => caches.match(clave)));
     return;
   }
+  if (req.mode === "navigate") {
+    // la página siempre de la red (trae las URL ?v= de la versión actual); sin conexión, la guardada
+    e.respondWith(fetch(req, { cache: "no-cache" }).catch(() => caches.match("index.html", { ignoreSearch: true })));
+    return;
+  }
   if (url.origin === location.origin) {
-    e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => {
-      const red = fetch(req).then(r => {
-        if (r.ok) { const cp = r.clone(); caches.open(C_APP).then(c => c.put(req, cp)); }
-        return r;
-      }).catch(() => hit);
-      return hit || red;
-    }));
+    // ficheros versionados (?v=): coincidencia exacta, así nunca se sirve un app.js de otra versión
+    e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(r => {
+      if (r.ok) { const cp = r.clone(); caches.open(C_APP).then(c => c.put(req, cp)); }
+      return r;
+    })));
     return;
   }
   if (/ign\.es|idee\.es|grafcan\.es|elevation-tiles-prod/.test(url.host + url.pathname)) {

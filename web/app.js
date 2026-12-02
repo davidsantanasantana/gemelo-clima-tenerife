@@ -73,7 +73,8 @@
   const fresco = u => `${u}?t=${Date.now()}`;               // evita cachés intermedias
   const cacheSeries = new Map();
   const DATOS = {
-    config: () => EST ? Promise.resolve({ horas_visor: window.GEMELO.horasVisor || 72, windy_key: window.GEMELO.windyKey || "" }) : json("/api/config"),
+    config: () => EST ? Promise.resolve({ horas_visor: window.GEMELO.horasVisor || 72}) : json("/api/config"),
+    camaras: () => EST ? json(fresco("data/camaras.json")) : json("/api/camaras"),
     estado: () => EST ? json(fresco("data/estado.json")) : json("/api/estado"),
     ventana: h => EST ? json(fresco("data/ventana.json")) : json(`/api/ventana?horas=${h}`),
     avisos: () => EST ? json(fresco("data/avisos.json")) : json("/api/avisos"),
@@ -99,7 +100,7 @@
 
   // ------------------------------------------------------------------ mapa
   const mapa = L.map("mapa", { zoomControl: true, minZoom: 8, maxZoom: 16, preferCanvas: false,
-    zoomSnap: 1 }).setView([28.29, -16.58], 10);
+    zoomSnap: 0.25, zoomDelta: 0.5 }).setView([28.29, -16.58], 10);   // zoom fraccionario: la isla llena el cuadro
   mapa.getContainer().classList.add("atenuado");
   // símbolos de estación que crecen con el zoom (pequeños con la isla entera, más grandes al acercarse)
   const TAM_ZOOM = { 8: [6, 1.5, 9, .5], 9: [8, 1.5, 9.5, .6], 10: [10, 2, 10.5, .7], 11: [12, 2, 11.5, .85], 12: [14, 2.5, 12, 1] };
@@ -166,6 +167,24 @@
   mapa.createPane("borde").style.zIndex = 430;
   mapa.getPane("borde").style.pointerEvents = "none";
   let anillosIsla = null;         // [[ [lat, lon], ... ], ...]
+  // encuadre: la isla llena el cuadro del mapa, también cuando el cuadro cambia de tamaño
+  let limitesAjuste = null, mapaTocado = false;
+  function ajustarIsla() {
+    if (!limitesAjuste) return;
+    mapa.invalidateSize();
+    if (mapaTocado) return;
+    mapa.setMinZoom(8);
+    const att = mapa.getContainer().querySelector(".leaflet-control-attribution")?.offsetHeight || 0;
+    mapa.fitBounds(limitesAjuste, { paddingTopLeft: [4, 4], paddingBottomRight: [4, 4 + att], animate: false });
+    mapa.setMinZoom(Math.max(8, mapa.getZoom() - 1));
+  }
+  mapa.on("dragstart", () => { mapaTocado = true; });
+  mapa.getContainer().addEventListener("wheel", () => { mapaTocado = true; }, { passive: true });
+  mapa.getContainer().addEventListener("click", ev => { if (ev.target.closest(".leaflet-control-zoom")) mapaTocado = true; });
+  if (window.ResizeObserver) {
+    let tr = null;
+    new ResizeObserver(() => { clearTimeout(tr); tr = setTimeout(ajustarIsla, 120); }).observe($("zona-mapa"));
+  }
   async function cargarIsla() {
     let anillos;
     try {
@@ -184,8 +203,8 @@
     const b = L.latLngBounds(anillos.flat());
     limitesIsla = b.pad(0.04);
     mapa.setMaxBounds(b.pad(0.25));
-    mapa.fitBounds(b, { padding: [10, 10] });
-    mapa.setMinZoom(Math.max(8, mapa.getZoom() - 1));
+    limitesAjuste = b;
+    ajustarIsla();
   }
   function mostrarAviso(t) { const av = $("aviso"); av.textContent = t; av.classList.remove("oculto"); setTimeout(() => av.classList.add("oculto"), 8000); }
 
@@ -422,9 +441,13 @@
       for (const [k, c] of Object.entries(VARS)) {
         const b = document.createElement("button");
         b.textContent = c.n; b.dataset.v = k;
-        b.onclick = () => { S.vari = k; render(true); b.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
+        b.onclick = () => { S.vari = k; S.verCamaras = false; render(true); b.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
         cont.appendChild(b);
       }
+      const bc = document.createElement("button");
+      bc.textContent = "Cámaras web"; bc.dataset.v = "camaras"; bc.className = "op-camaras";
+      bc.onclick = () => { S.verCamaras = true; render(true); bc.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
+      cont.appendChild(bc);
     }
   }
 
@@ -459,6 +482,11 @@
   }
 
   function renderLeyenda() {
+    if (S.verCamaras) {
+      $("leyenda").innerHTML = `<b>Cámaras web</b> <span style="color:#5f6b7a">(${S.nCamaras ?? "…"})</span>
+        <div class="nota">Pulsa una cámara para ver la imagen. Fuente: <a href="https://www.windy.com/" target="_blank" rel="noopener">windy.com</a></div>`;
+      return;
+    }
     const c = VARS[S.vari], ramp = RAMPAS[c.r];
     const marcas = [0, .25, .5, .75, 1].map(t => {
       const tt = c.raiz ? t * t : t;
@@ -667,12 +695,15 @@
     const n = S.porHora.get(t)?.size || 0;
     const fin = S.idx === S.horas.length - 1;
     $("lbl-tiempo").innerHTML = `${G.fmtCompleto.format(t)} <small>h. canaria · ${n} est.${fin ? " · último dato" : ""}</small>`;
-    $("tit-mapa").textContent = `${VARS[S.vari].n} (${VARS[S.vari].u}) · ${G.fmtCompleto.format(t)}`;
+    $("tit-mapa").textContent = S.verCamaras ? "Cámaras web abiertas · Tenerife" : `${VARS[S.vari].n} (${VARS[S.vari].u}) · ${G.fmtCompleto.format(t)}`;
   }
 
   let temporizadorSup = null;
   function render(cambioVariable) {
-    document.querySelectorAll("#selector-variable button, #chips button").forEach(b => b.classList.toggle("activo", b.dataset.v === S.vari));
+    const activa = S.verCamaras ? "camaras" : S.vari;
+    document.querySelectorAll("#selector-variable button, #chips button").forEach(b => b.classList.toggle("activo", b.dataset.v === activa));
+    mapa.getContainer().classList.toggle("modo-camaras", !!S.verCamaras);
+    if (S.verCamaras) cargarCamaras(); else mapa.removeLayer(capaCamaras);
     $("fila-lapse").style.display = S.vari === "ta" ? "" : "none";
     renderTiempo(); renderMarcadores(); renderLeyenda(); renderKPIs(); renderPerfil();
     renderTop(); renderTabla(); renderRosa();
@@ -681,40 +712,37 @@
   }
 
   // ------------------------------------------------------------------ cajón de estación
-  // ------------------------------------------------------------------ cámaras web abiertas (Windy Webcams API v3)
-  // Las URL de imagen de la API gratuita caducan a los 10 min: se piden desde el navegador y se renuevan cada 9 min.
+  // ------------------------------------------------------------------ cámaras web abiertas (inventario de windy.com)
+  // El inventario lo descarga el servidor (GitHub Actions o gemelo.py); la imagen se ve en el reproductor de Windy.
   const capaCamaras = L.layerGroup();
   const iconoCam = L.divIcon({ className: "ic-cam", iconSize: [22, 22], iconAnchor: [11, 11],
     html: `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="#fff" d="M4 7h3l2-2h6l2 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zm8 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>` });
-  let temporCam = null;
+  let camarasCargadas = false;
   async function cargarCamaras() {
-    clearTimeout(temporCam);
-    if (!$("chk-camaras").checked || !S.windyKey) return;
-    try {
-      const url = "https://api.windy.com/webcams/api/v3/webcams?nearby=28.29,-16.60,60&limit=50&include=images,location,urls";
-      const r = await fetch(url, { headers: { "x-windy-api-key": S.windyKey } });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const d = await r.json();
-      capaCamaras.clearLayers();
-      for (const w of d.webcams || []) {
-        const lat = w.location?.latitude, lon = w.location?.longitude;
-        if (lat == null || !(lat > 27.98 && lat < 28.62 && lon > -16.95 && lon < -16.10)) continue;   // solo Tenerife
-        const img = w.images?.current?.preview || w.images?.current?.thumbnail || "";
-        const enlace = w.urls?.detail || "https://www.windy.com/webcams";
-        const hace = w.lastUpdatedOn ? Math.round((Date.now() - Date.parse(w.lastUpdatedOn)) / 60000) : null;
-        L.marker([lat, lon], { icon: iconoCam, pane: "camaras" }).bindPopup(
-          `<div class="pop-cam"><b>${esc(w.title || "Cámara")}</b>` +
-          (img ? `<a href="${esc(enlace)}" target="_blank" rel="noopener"><img src="${esc(img)}" alt="${esc(w.title || "")}" loading="lazy"></a>` : "") +
-          `<div class="meta">${hace != null ? (hace < 90 ? `hace ${hace} min` : `hace ${Math.round(hace / 60)} h`) : ""}</div>` +
-          `<div class="credito">Webcams provided by <a href="https://www.windy.com/" target="_blank" rel="noopener">windy.com</a> — <a href="https://www.windy.com/webcams/add" target="_blank" rel="noopener">add a webcam</a></div></div>`,
-          { maxWidth: 340, minWidth: 260 }).addTo(capaCamaras);
+    if (!S.verCamaras) return;
+    if (!camarasCargadas) {
+      let d;
+      try { d = await DATOS.camaras(); } catch (err) { d = { ok: false, error: err.message, camaras: [] }; }
+      const lista = (d && d.camaras) || [];
+      S.nCamaras = lista.length; renderLeyenda(); renderTiempo();
+      if (!lista.length) { mostrarAviso(d && d.error ? `Cámaras no disponibles: ${d.error}` : "No hay cámaras de windy.com en Tenerife ahora mismo."); return; }
+      for (const w of lista) {
+        const m = L.marker([w.lat, w.lon], { icon: iconoCam, pane: "camaras", title: w.titulo });
+        m.bindPopup(() => {
+          const visor = w.reproductor
+            ? `<iframe src="${esc(w.reproductor)}" title="${esc(w.titulo)}" loading="lazy" allowfullscreen></iframe>`
+            : `<div class="sin-visor">Vista previa no disponible</div>`;
+          return `<div class="pop-cam"><b>${esc(w.titulo)}</b>${w.lugar ? `<div class="meta">${esc(w.lugar)}</div>` : ""}${visor}` +
+            `<a class="abrir" href="${esc(w.enlace)}" target="_blank" rel="noopener">Abrir la cámara en windy.com ↗</a>` +
+            `<div class="credito">Webcams provided by <a href="https://www.windy.com/" target="_blank" rel="noopener">windy.com</a> — <a href="https://www.windy.com/webcams/add" target="_blank" rel="noopener">add a webcam</a></div></div>`;
+        }, { maxWidth: 360, minWidth: 300 });
+        m.addTo(capaCamaras);
       }
-      capaCamaras.addTo(mapa);
-    } catch (err) { mostrarAviso("No se pudieron cargar las cámaras de windy.com (" + err.message + ")."); }
-    temporCam = setTimeout(cargarCamaras, 9 * 60 * 1000);
+      camarasCargadas = true;
+    }
+    capaCamaras.addTo(mapa);
   }
   mapa.createPane("camaras").style.zIndex = 640;
-  $("chk-camaras").onchange = () => { if ($("chk-camaras").checked) cargarCamaras(); else { clearTimeout(temporCam); mapa.removeLayer(capaCamaras); } };
 
   async function abrirCajon(id, silencioso) {
     S.sel = id;
@@ -867,9 +895,7 @@
     try {
       const c = await DATOS.config();
       S.horasVisor = c.horas_visor || 168;
-      S.windyKey = c.windy_key || "";
     } catch { }
-    $("fila-camaras").style.display = S.windyKey ? "" : "none";
     construirPeriodo();
     // ficha de estación: solo los rangos que caben en los datos disponibles
     document.querySelectorAll(".rango button").forEach(b => { if (+b.dataset.dias * 24 > Math.max(24, S.horasVisor) && EST) b.remove(); });

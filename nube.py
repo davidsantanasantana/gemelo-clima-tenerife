@@ -12,6 +12,7 @@ del PC (gemelo.py).
 
 Variables de entorno: AEMET_API_KEY (secreto del repositorio), URL_PUBLICADA (la da el workflow).
 """
+import hashlib
 import json
 import os
 import shutil
@@ -25,7 +26,7 @@ sys.path.insert(0, RAIZ)
 import colector  # noqa: E402
 from almacen import VARIABLES, Almacen, iso_hora, ahora_utc  # noqa: E402
 from fuentes.comun import en_tenerife, http_get  # noqa: E402
-from fuentes import avisos  # noqa: E402
+from fuentes import avisos, camaras  # noqa: E402
 
 DATOS = os.path.join(RAIZ, "datos")
 SITIO = os.path.join(RAIZ, "_site")
@@ -78,16 +79,23 @@ def generar_sitio(alm, cfg):
     if os.path.exists(SITIO):
         shutil.rmtree(SITIO)
     shutil.copytree(os.path.join(RAIZ, "web"), SITIO)
-    version = ahora_utc().strftime("%Y%m%d%H%M")
-    # marca de versión en el service worker (fuerza la actualización de la app instalada)
-    sw = os.path.join(SITIO, "sw.js")
-    with open(sw, encoding="utf-8") as f:
-        txt = f.read().replace("__VERSION__", version)
-    with open(sw, "w", encoding="utf-8") as f:
-        f.write(txt)
+    # versión = huella del contenido de la interfaz: cambia solo cuando cambia la app, y obliga a que
+    # navegador y service worker carguen juntos index.html, app.js, estilo.css… de la misma versión
+    h = hashlib.sha1(f"{HORAS_VISOR}".encode())
+    for nombre in sorted(os.listdir(SITIO)):
+        ruta = os.path.join(SITIO, nombre)
+        if os.path.isfile(ruta) and nombre.endswith((".html", ".js", ".css", ".webmanifest")):
+            with open(ruta, "rb") as f:
+                h.update(nombre.encode() + f.read())
+    version = h.hexdigest()[:10]
+    for nombre in ("sw.js", "index.html"):
+        ruta = os.path.join(SITIO, nombre)
+        with open(ruta, encoding="utf-8") as f:
+            txt = f.read().replace("__VERSION__", version)
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(txt)
     with open(os.path.join(SITIO, "config.js"), "w", encoding="utf-8") as f:
-        windy = json.dumps(os.environ.get("WINDY_API_KEY", "").strip())
-        f.write(f"window.GEMELO = {{ estatico: true, version: '{version}', horasVisor: {HORAS_VISOR}, windyKey: {windy} }};\n")
+        f.write(f"window.GEMELO = {{ estatico: true, version: '{version}', horasVisor: {HORAS_VISOR} }};\n")
 
     d = os.path.join(SITIO, "data")
     isla = colector.isla(cfg, log)
@@ -110,6 +118,8 @@ def generar_sitio(alm, cfg):
     _escribir_json(os.path.join(d, "wms_capas.json"), capas_wms())
     av = avisos.descargar(cfg["aemet"].get("api_key", ""), cfg["aemet"].get("url_avisos", avisos.URL_WEB))
     _escribir_json(os.path.join(d, "avisos.json"), av)
+    # inventario de cámaras (la clave de Windy se queda en el servidor de GitHub, no llega a la web)
+    _escribir_json(os.path.join(d, "camaras.json"), camaras.descargar(os.environ.get("WINDY_API_KEY", "").strip(), log))
     log(f"[avisos] {'nivel ' + av['nivel'] + ', ' + str(len(av['avisos'])) + ' avisos' if av['ok'] else 'ERROR ' + str(av['error'])}")
     log(f"[sitio] {len(ests)} estaciones, {len(obs)} obs en ventana → {os.path.relpath(SITIO, RAIZ)}/")
 

@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Clima TF">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="estilo.css">
+<link rel="stylesheet" href="estilo.css?v=__VERSION__">
 </head>
 <body data-vista="tiempo" data-vm="tiempo">
 
@@ -57,12 +57,11 @@
     </div>
     <div class="grupo">
       <h3>Mapa</h3>
-      <label class="fila"><input type="checkbox" id="chk-superficie" checked> Superficie interpolada</label>
+      <label class="fila"><input type="checkbox" id="chk-superficie"> Superficie interpolada</label>
       <label class="fila sub" id="fila-lapse"><input type="checkbox" id="chk-lapse"> Corrección altitudinal con MDT (−6,5 °C/km)</label>
       <label class="fila sub"><input type="checkbox" id="chk-relieve"> Sombreado del relieve (MDT)</label>
       <label class="fila"><input type="checkbox" id="chk-etiquetas" checked> Valores sobre las estaciones</label>
       <label class="fila"><input type="checkbox" id="chk-flechas" checked> Flechas de viento</label>
-      <label class="fila" id="fila-camaras"><input type="checkbox" id="chk-camaras"> Cámaras web abiertas</label>
       <label class="fila columna">Opacidad de la superficie <input type="range" id="rng-opacidad" min="0.2" max="1" step="0.05" value="0.72"></label>
       <label class="fila columna">Fondo cartográfico <select id="sel-fondo"></select></label>
       <label class="fila"><input type="checkbox" id="chk-gris" checked> Fondo atenuado en grises</label>
@@ -172,9 +171,9 @@
 </aside>
 
 <div id="tooltip" class="oculto"></div>
-<script src="config.js"></script>
+<script src="config.js?v=__VERSION__"></script>
 <script src="vendor/leaflet/leaflet.js"></script>
-<script src="graficos.js"></script>
-<script src="app.js"></script>
+<script src="graficos.js?v=__VERSION__"></script>
+<script src="app.js?v=__VERSION__"></script>
 </body>
 </html>

@@ -30,7 +30,7 @@ sys.path.insert(0, RAIZ)
 import colector  # noqa: E402
 from almacen import VARIABLES, iso_hora, ahora_utc  # noqa: E402
 from fuentes.comun import en_tenerife, http_get  # noqa: E402
-from fuentes import avisos  # noqa: E402
+from fuentes import avisos, camaras  # noqa: E402
 
 # Servidores de cartografía permitidos para la lectura de capacidades WMS (CNIG/IGN y GRAFCAN)
 HOSTS_WMS = ("www.ign.es", "ign.es", "servicios.idee.es", "wms-mapa-lidar.idee.es", "www.idee.es",
@@ -71,6 +71,7 @@ WEB = os.path.join(RAIZ, "web")
 _lock_tarea = threading.Lock()
 ESTADO_PROG = {"proxima_actualizacion": None, "en_curso": False, "ultimo_resultado": None}
 AVISOS_CACHE = {"t": 0, "d": None}
+CAMARAS_CACHE = {"t": 0, "d": None}
 
 
 def log(msg):
@@ -155,8 +156,7 @@ def crear_manejador(cfg, alm):
             try:
                 if u.path == "/api/config":
                     return self._json({"modo": cfg["general"].get("modo"), "horas_visor": horas_visor,
-                                       "variables": VARIABLES,
-                                       "windy_key": cfg["windy"].get("api_key", "") if cfg.has_section("windy") else ""})
+                                       "variables": VARIABLES})
                 if u.path == "/api/estado":
                     e = alm.estado()
                     e.update(ESTADO_PROG)
@@ -167,6 +167,12 @@ def crear_manejador(cfg, alm):
                     if not isla.disponible:
                         return self._json({"error": "contorno no disponible"}, 404)
                     return self._json(isla.geojson)
+                if u.path == "/api/camaras":
+                    if time.time() - CAMARAS_CACHE["t"] > 3600:
+                        clave = cfg["windy"].get("api_key", "") if cfg.has_section("windy") else ""
+                        CAMARAS_CACHE["d"] = camaras.descargar(clave.strip())
+                        CAMARAS_CACHE["t"] = time.time()
+                    return self._json(CAMARAS_CACHE["d"])
                 if u.path == "/api/avisos":
                     if time.time() - AVISOS_CACHE["t"] > 900:      # como mucho cada 15 min
                         AVISOS_CACHE["d"] = avisos.descargar(cfg["aemet"].get("api_key", ""),
