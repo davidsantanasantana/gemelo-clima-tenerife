@@ -46,26 +46,24 @@
     vari: "ta", idx: 0, horas: [], porHora: new Map(), porEst: new Map(), est: new Map(),
     fuentesOcultas: new Set(), jugando: null, ultimaAct: null, ultimaObs: null,
     sel: null, diasCajon: 7, modo: "real", horasVisor: 168,
-    vertientesOcultas: new Set(), periodoH: 72, orden: { col: "ta", desc: true }, texto: "", cacheTend: "",
+    periodoH: 72, orden: { col: "ta", desc: true }, texto: "", cacheTend: "",
   };
   const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const AZUL = () => getComputedStyle(document.documentElement).getPropertyValue("--azul").trim() || "#005A9C";
 
-  // ---- vertiente: norte / sur según la dorsal Anaga–Las Cañadas–Teno; cumbre por encima de 1.800 m
-  const DORSAL = [[-16.95, 28.32], [-16.86, 28.32], [-16.75, 28.29], [-16.64, 28.27], [-16.55, 28.29], [-16.48, 28.33],
-    [-16.40, 28.41], [-16.32, 28.48], [-16.22, 28.53], [-16.10, 28.56]];
-  const VERT = { N: "Norte", S: "Sur", C: "Cumbre (> 1.800 m)" };
-  function vertiente(e) {
-    if ((e.alt || 0) >= 1800) return "C";
-    let latD = DORSAL[0][1];
-    for (let i = 0; i < DORSAL.length - 1; i++) {
-      const [x1, y1] = DORSAL[i], [x2, y2] = DORSAL[i + 1];
-      if (e.lon >= x1 && e.lon <= x2) { latD = y1 + (y2 - y1) * (e.lon - x1) / (x2 - x1); break; }
-      if (e.lon > x2) latD = y2;
+  // ---- PN Cañadas del Teide: contorno aproximado del Parque Nacional (lon, lat)
+  const PN_TEIDE = [[-16.775, 28.245], [-16.745, 28.290], [-16.700, 28.310], [-16.640, 28.318], [-16.580, 28.322], [-16.540, 28.305],
+    [-16.528, 28.280], [-16.545, 28.240], [-16.585, 28.200], [-16.640, 28.175], [-16.700, 28.178], [-16.750, 28.205]];
+  function enPoligono(lon, lat, pol) {
+    let d = false;
+    for (let i = 0, j = pol.length - 1; i < pol.length; j = i++) {
+      const [xi, yi] = pol[i], [xj, yj] = pol[j];
+      if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) d = !d;
     }
-    return e.lat >= latD ? "N" : "S";
+    return d;
   }
-  const visible = e => !S.fuentesOcultas.has(e.fuente) && !S.vertientesOcultas.has(e.vert);
+  const enCanadas = e => (e.alt || 0) >= 1900 && enPoligono(e.lon, e.lat, PN_TEIDE);
+  const visible = e => !S.fuentesOcultas.has(e.fuente);
   const $ = id => document.getElementById(id);
 
   // ------------------------------------------------------------------ acceso a datos
@@ -75,7 +73,7 @@
   const fresco = u => `${u}?t=${Date.now()}`;               // evita cachés intermedias
   const cacheSeries = new Map();
   const DATOS = {
-    config: () => EST ? Promise.resolve({ horas_visor: window.GEMELO.horasVisor || 72 }) : json("/api/config"),
+    config: () => EST ? Promise.resolve({ horas_visor: window.GEMELO.horasVisor || 72, windy_key: window.GEMELO.windyKey || "" }) : json("/api/config"),
     estado: () => EST ? json(fresco("data/estado.json")) : json("/api/estado"),
     ventana: h => EST ? json(fresco("data/ventana.json")) : json(`/api/ventana?horas=${h}`),
     avisos: () => EST ? json(fresco("data/avisos.json")) : json("/api/avisos"),
@@ -263,8 +261,9 @@
     const paso = dem ? (z >= 12 ? 1 : 2) : 1;   // celdas de 1–2 px de pantalla
     const latC = mapa.unproject([ox + 128, oy + 128], z).lat;
     const mpp = 156543.03392 * Math.cos(latC * Math.PI / 180) / Math.pow(2, z);   // m/píxel
-    const radioPx = 12000 / mpp;   // sin DEM: no extrapolar más de 12 km
-    const Lpx = 15000 / mpp;
+    // IDW local: solo estaciones dentro del radio, con peso que se anula suavemente en el borde
+    const esPrec = S.vari === "prec" || S.vari === "prec24";
+    const pot = esPrec ? 3 : 2, radioPx = esPrec ? 5000 / mpp : Infinity, R2 = radioPx * radioPx;   // resto: IDW global
     const az = 315 * Math.PI / 180, alt = 45 * Math.PI / 180;
     for (let py = 0; py < 256; py += paso) {
       for (let px = 0; px < 256; px += paso) {
@@ -280,11 +279,13 @@
           const dx = P[i].x - cx, dy = P[i].y - cy;
           const d2 = dx * dx + dy * dy + 1;
           if (d2 < dmin) dmin = d2;
-          const w = dem ? Math.exp(-Math.sqrt(d2) / Lpx) / d2 : 1 / d2;   // IDW p=2 (con MDT: decaimiento a ~15 km)
+          if (d2 >= R2) continue;
+          const t = 1 - d2 / R2;
+          const w = t * t / (pot === 3 ? d2 * Math.sqrt(d2) : d2);
           sw += w; sv += w * P[i].v; sa += w * P[i].alt;
         }
-        if (!dem && !anillosIsla && Math.sqrt(dmin) > radioPx) continue;
         if (!(sw > 0)) continue;
+        const alfa = esPrec ? Math.min(1, (radioPx - Math.sqrt(dmin)) / (0.35 * radioPx)) : 1;   // fundido en el borde del radio
         let v = sv / sw;
         if (lapse) v -= LAPSE * (elev != null ? elev : sa / sw);
         if (cfg.umbral && v < cfg.umbral) continue;
@@ -303,7 +304,7 @@
         for (let yy = py; yy < py + paso; yy++) {
           for (let xx = px; xx < px + paso; xx++) {
             const o = (yy * 256 + xx) * 4;
-            D[o] = r; D[o + 1] = g; D[o + 2] = b; D[o + 3] = 255;
+            D[o] = r; D[o + 1] = g; D[o + 2] = b; D[o + 3] = 255 * alfa;
           }
         }
       }
@@ -348,7 +349,7 @@
   async function cargarVentana(irAlFinal) {
     const r = await DATOS.ventana(S.horasVisor);
     const estabaAlFinal = irAlFinal || S.idx >= S.horas.length - 1;
-    S.est = new Map(r.estaciones.map(e => [e.id, { ...e, vert: vertiente(e) }]));
+    S.est = new Map(r.estaciones.map(e => [e.id, { ...e }]));
     S.cacheTend = "";
     S.porHora = new Map(); S.porEst = new Map();
     const set = new Set();
@@ -410,7 +411,7 @@
       html += "</div>";
       m.setIcon(L.divIcon({ className: "", html, iconSize: [0, 0] }));
       const hace = r.viejo ? ` <span style="color:#b7791f">(${G.fmtHora.format(r.t)})</span>` : "";
-      m.setTooltipContent(`<b>${esc(e.nombre)}</b> <span style="color:#5f6b7a">· ${e.fuente} · ${VERT[e.vert]} · ${Math.round(e.alt ?? 0)} m</span><br>${VARS[S.vari].n}: <b>${fmt(S.vari, r.v)} ${VARS[S.vari].u}</b>${hace}`);
+      m.setTooltipContent(`<b>${esc(e.nombre)}</b> <span style="color:#5f6b7a">· ${e.fuente} · ${Math.round(e.alt ?? 0)} m</span><br>${VARS[S.vari].n}: <b>${fmt(S.vari, r.v)} ${VARS[S.vari].u}</b>${hace}`);
     }
   }
 
@@ -439,7 +440,6 @@
     const ests = [...S.est.values()];
     const fuentes = [...new Set(ests.map(e => e.fuente))].sort();
     casillas($("filtro-fuentes"), fuentes.map(f => [f, f === "AGROCABILDO" ? "AgroCabildo" : f, ests.filter(e => e.fuente === f).length]), S.fuentesOcultas);
-    casillas($("filtro-vertiente"), Object.entries(VERT).map(([k, t]) => [k, t, ests.filter(e => e.vert === k).length]), S.vertientesOcultas);
   }
   function construirPeriodo() {
     const cont = $("filtro-periodo");
@@ -464,7 +464,7 @@
       const tt = c.raiz ? t * t : t;
       return c.dom[0] + (c.dom[1] - c.dom[0]) * tt;
     });
-    let nota = $("chk-superficie").checked ? "IDW directo (potencia 2) entre estaciones" : "";
+    let nota = !$("chk-superficie").checked ? "" : (S.vari === "prec" || S.vari === "prec24") ? "IDW local: potencia 3, radio 5 km" : "IDW directo (potencia 2) entre estaciones";
     if (S.vari === "ta" && $("chk-lapse").checked) nota = "Superficie reducida con −6,5 °C/km sobre el MDT";
     if (!c.sup) nota = "Sin superficie: la presión en estación depende de la cota";
     if (S.vari === "vmax" || S.vari === "vv") nota = "AgroCabildo: racha ≈ máx. de medias diezminutales";
@@ -527,6 +527,35 @@
     pintarAvisos();
   }
 
+  // ------------------------------------------------------------------ temperatura en el PN Cañadas del Teide
+  function htmlCanadas() {
+    const ests = [...S.est.values()].filter(enCanadas);
+    const vacio = d => `<div id="kpi-canadas" class="kpi canadas"><div class="t">Temperatura en PN Cañadas del Teide</div><div class="v">— <small>°C</small></div><div class="d">${d}</div></div>`;
+    if (!ests.length) return vacio("ninguna estación dentro del Parque Nacional");
+    const media = i => {
+      const m = S.porHora.get(S.horas[i]); let s = 0, n = 0;
+      for (const e of ests) { const o = m?.get(e.id); if (o && o.ta != null) { s += o.ta; n++; } }
+      return n ? s / n : null;
+    };
+    const ahora = media(S.idx);
+    const ini = Math.max(0, S.idx - 23), serie = [];
+    let tmax = -Infinity, tmin = Infinity;
+    for (let i = ini; i <= S.idx; i++) {
+      serie.push(media(i));
+      const m = S.porHora.get(S.horas[i]);
+      for (const e of ests) { const o = m?.get(e.id); if (o && o.ta != null) { tmax = Math.max(tmax, o.ta); tmin = Math.min(tmin, o.ta); } }
+    }
+    if (ahora == null) return vacio(`sin dato a esta hora · ${ests.map(e => e.nombre).join(", ")}`);
+    const vals = serie.filter(v => v != null), lo = Math.min(...vals), hi = Math.max(...vals), W = 120, H = 34;
+    const pts = serie.map((v, i) => v == null ? null : `${(i / Math.max(1, serie.length - 1) * W).toFixed(1)},${(H - 3 - (v - lo) / Math.max(0.5, hi - lo) * (H - 6)).toFixed(1)}`).filter(Boolean).join(" ");
+    const nombres = ests.map(e => `${e.nombre} (${Math.round(e.alt)} m)`).join(", ");
+    return `<button id="kpi-canadas" class="kpi canadas" title="Estaciones: ${esc(nombres)}" ${ests.length === 1 ? `data-id="${esc(ests[0].id)}"` : ""}>
+      <div class="t">Temperatura en PN Cañadas del Teide</div>
+      <div class="fila-c"><div class="v">${fmt("ta", ahora)} <small>°C</small></div>
+      <svg class="spark" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"><polyline points="${pts}"/></svg></div>
+      <div class="d">24 h: máx. ${fmt("ta", tmax)} · mín. ${fmt("ta", tmin)} °C · ${ests.length === 1 ? esc(ests[0].nombre) : ests.length + " estaciones"}</div></button>`;
+  }
+
   function renderKPIs() {
     const k = (t, v, u, d) => `<div class="kpi"><div class="t">${t}</div><div class="v">${v} <small>${u}</small></div><div class="d" title="${esc(d)}">${esc(d)}</div></div>`;
     const lugar = p => `${p.e.nombre} · ${Math.round(p.e.alt ?? 0)} m`;
@@ -535,7 +564,8 @@
     const conDato = total.filter(e => S.porHora.get(S.horas[S.idx])?.has(e.id) || valor(e.id, S.idx, "ta").v != null);
     const porF = f => conDato.filter(e => e.fuente === f).length;
     // arriba: solo avisos AEMET · bajo el mapa: dos filas de tres indicadores
-    $("kpis").innerHTML = htmlAvisos();
+    $("kpis").innerHTML = htmlAvisos() + htmlCanadas();
+    const bc = $("kpi-canadas"); if (bc && bc.dataset.id) bc.onclick = () => abrirCajon(bc.dataset.id);
     $("kpis-mapa").innerHTML =
       k("Temperatura media", T ? fmt("ta", T.media) : "—", "°C", T ? `media de ${T.pts.length} estaciones` : "sin datos") +
       k("Máxima", T ? fmt("ta", T.max.v) : "—", "°C", T ? lugar(T.max) : "") +
@@ -543,31 +573,6 @@
       k("Lluvia 24 h máx.", P ? fmt("prec24", P.max.v) : "—", "mm", P ? (P.max.v >= 0.1 ? lugar(P.max) : "sin lluvia en la red") : "") +
       k("Racha máxima", R ? fmt("vmax", R.max.v) : "—", "km/h", R ? lugar(R.max) : "") +
       k("Estaciones activas", conDato.length, `/ ${total.length}`, `AEMET ${porF("AEMET")} · AgroCabildo ${porF("AGROCABILDO")}`);
-  }
-
-  function renderTendencia() {
-    const vari = S.vari === "prec24" ? "prec" : S.vari;
-    const ini = +$("rng-tiempo").min, horas = S.horas.slice(ini);
-    const clave = [vari, ini, S.horas.length, S.horas[S.horas.length - 1], [...S.fuentesOcultas], [...S.vertientesOcultas], $("g-tend").clientWidth].join("|");
-    $("tit-tend").textContent = `${S.vari === "prec24" ? "Precipitación horaria" : VARS[vari].n} media por vertiente · ${S.periodoH === 168 ? "7 días" : S.periodoH + " h"}`;
-    if (clave === S.cacheTend) return;
-    S.cacheTend = clave;
-    const k = VARS[vari].k || 1;
-    const colores = { N: AZUL(), S: "#e8833a", C: "#1e8e5a" };
-    const series = [];
-    for (const v of ["N", "S", "C"]) {
-      if (S.vertientesOcultas.has(v)) continue;
-      const ids = [...S.est.values()].filter(e => e.vert === v && visible(e)).map(e => e.id);
-      if (!ids.length) continue;
-      const datos = horas.map(t => {
-        const m = S.porHora.get(t); let s = 0, n = 0;
-        for (const id of ids) { const o = m?.get(id); if (o && o[vari] != null) { s += o[vari] * k; n++; } }
-        return [t, n ? +(s / n).toFixed(VARS[vari].dec + 1) : null];
-      });
-      series.push({ nombre: VERT[v].split(" ")[0], color: colores[v], datos, unidad: VARS[vari].u, tipo: vari === "prec" ? "linea" : "linea", grosor: 2 });
-    }
-    $("leyenda-tend").innerHTML = series.map(s => `<span style="--c:${s.color}">${s.nombre}</span>`).join("");
-    G.serieTemporal($("g-tend"), series, { alto: 190, desdeCero: vari === "prec" || vari === "vv" || vari === "vmax" || vari === "rad" });
   }
 
   function renderTop() {
@@ -581,7 +586,7 @@
     $("g-top").querySelectorAll("button").forEach(b => b.onclick = () => abrirCajon(b.dataset.id));
   }
 
-  const COLS_TABLA = [["nombre", "Estación"], ["fuente", "Fuente"], ["vert", "Vertiente"], ["alt", "Alt. (m)"], ["ta", "T (°C)"], ["hr", "HR (%)"],
+  const COLS_TABLA = [["nombre", "Estación"], ["fuente", "Fuente"], ["alt", "Alt. (m)"], ["ta", "T (°C)"], ["hr", "HR (%)"],
     ["prec24", "Prec. 24 h (mm)"], ["vv", "Viento (km/h)"], ["vmax", "Racha (km/h)"], ["dv", "Dir."]];
   const PUNTOS = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
   const rumbo = d => d == null ? "—" : PUNTOS[Math.round(d / 45) % 8];
@@ -590,7 +595,7 @@
     const filas = [];
     for (const e of S.est.values()) {
       if (!visible(e) || (txt && !e.nombre.toLowerCase().includes(txt))) continue;
-      const f = { id: e.id, nombre: e.nombre, fuente: e.fuente === "AGROCABILDO" ? "AgroCabildo" : e.fuente, vert: VERT[e.vert].split(" ")[0], alt: e.alt };
+      const f = { id: e.id, nombre: e.nombre, fuente: e.fuente === "AGROCABILDO" ? "AgroCabildo" : e.fuente, alt: e.alt };
       for (const v of ["ta", "hr", "prec24", "vv", "vmax"]) f[v] = valor(e.id, S.idx, v).v;
       f.dv = valor(e.id, S.idx, "vv").dv ?? null;
       filas.push(f);
@@ -606,12 +611,12 @@
     $("tit-tabla").textContent = `Estaciones · ${filas.length} · ${t ? G.fmtCompleto.format(t) : ""}`;
     const celda = (v, x) => x == null ? `<td class="sd">—</td>` : `<td>${v}</td>`;
     $("tabla").innerHTML = `<thead><tr>${COLS_TABLA.map(([c, n]) => `<th><button data-c="${c}">${n}${c === col ? (desc ? " ▼" : " ▲") : ""}</button></th>`).join("")}</tr></thead><tbody>` +
-      filas.map(f => `<tr data-id="${esc(f.id)}"><td>${esc(f.nombre)}</td><td>${f.fuente}</td><td>${f.vert}</td>${celda(f.alt == null ? "" : Math.round(f.alt).toLocaleString("es-ES"), f.alt)}` +
+      filas.map(f => `<tr data-id="${esc(f.id)}"><td>${esc(f.nombre)}</td><td>${f.fuente}</td>${celda(f.alt == null ? "" : Math.round(f.alt).toLocaleString("es-ES"), f.alt)}` +
         `${celda(fmt("ta", f.ta), f.ta)}${celda(fmt("hr", f.hr), f.hr)}${celda(fmt("prec24", f.prec24), f.prec24)}${celda(fmt("vv", f.vv), f.vv)}${celda(fmt("vmax", f.vmax), f.vmax)}` +
         `${celda(rumbo(f.dv), f.dv)}</tr>`).join("") + "</tbody>";
     $("tabla").querySelectorAll("th button").forEach(b => b.onclick = () => {
       const c = b.dataset.c;
-      S.orden = { col: c, desc: S.orden.col === c ? !S.orden.desc : !["nombre", "fuente", "vert"].includes(c) };
+      S.orden = { col: c, desc: S.orden.col === c ? !S.orden.desc : !["nombre", "fuente"].includes(c) };
       renderTabla();
     });
     $("tabla").querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => abrirCajon(tr.dataset.id));
@@ -670,18 +675,53 @@
     document.querySelectorAll("#selector-variable button, #chips button").forEach(b => b.classList.toggle("activo", b.dataset.v === S.vari));
     $("fila-lapse").style.display = S.vari === "ta" ? "" : "none";
     renderTiempo(); renderMarcadores(); renderLeyenda(); renderKPIs(); renderPerfil();
-    renderTendencia(); renderTop(); renderTabla(); renderRosa();
+    renderTop(); renderTabla(); renderRosa();
     clearTimeout(temporizadorSup);
     temporizadorSup = setTimeout(() => superficie.redraw(), cambioVariable ? 0 : 60);
   }
 
   // ------------------------------------------------------------------ cajón de estación
+  // ------------------------------------------------------------------ cámaras web abiertas (Windy Webcams API v3)
+  // Las URL de imagen de la API gratuita caducan a los 10 min: se piden desde el navegador y se renuevan cada 9 min.
+  const capaCamaras = L.layerGroup();
+  const iconoCam = L.divIcon({ className: "ic-cam", iconSize: [22, 22], iconAnchor: [11, 11],
+    html: `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="#fff" d="M4 7h3l2-2h6l2 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zm8 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>` });
+  let temporCam = null;
+  async function cargarCamaras() {
+    clearTimeout(temporCam);
+    if (!$("chk-camaras").checked || !S.windyKey) return;
+    try {
+      const url = "https://api.windy.com/webcams/api/v3/webcams?nearby=28.29,-16.60,60&limit=50&include=images,location,urls";
+      const r = await fetch(url, { headers: { "x-windy-api-key": S.windyKey } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      capaCamaras.clearLayers();
+      for (const w of d.webcams || []) {
+        const lat = w.location?.latitude, lon = w.location?.longitude;
+        if (lat == null || !(lat > 27.98 && lat < 28.62 && lon > -16.95 && lon < -16.10)) continue;   // solo Tenerife
+        const img = w.images?.current?.preview || w.images?.current?.thumbnail || "";
+        const enlace = w.urls?.detail || "https://www.windy.com/webcams";
+        const hace = w.lastUpdatedOn ? Math.round((Date.now() - Date.parse(w.lastUpdatedOn)) / 60000) : null;
+        L.marker([lat, lon], { icon: iconoCam, pane: "camaras" }).bindPopup(
+          `<div class="pop-cam"><b>${esc(w.title || "Cámara")}</b>` +
+          (img ? `<a href="${esc(enlace)}" target="_blank" rel="noopener"><img src="${esc(img)}" alt="${esc(w.title || "")}" loading="lazy"></a>` : "") +
+          `<div class="meta">${hace != null ? (hace < 90 ? `hace ${hace} min` : `hace ${Math.round(hace / 60)} h`) : ""}</div>` +
+          `<div class="credito">Webcams provided by <a href="https://www.windy.com/" target="_blank" rel="noopener">windy.com</a> — <a href="https://www.windy.com/webcams/add" target="_blank" rel="noopener">add a webcam</a></div></div>`,
+          { maxWidth: 340, minWidth: 260 }).addTo(capaCamaras);
+      }
+      capaCamaras.addTo(mapa);
+    } catch (err) { mostrarAviso("No se pudieron cargar las cámaras de windy.com (" + err.message + ")."); }
+    temporCam = setTimeout(cargarCamaras, 9 * 60 * 1000);
+  }
+  mapa.createPane("camaras").style.zIndex = 640;
+  $("chk-camaras").onchange = () => { if ($("chk-camaras").checked) cargarCamaras(); else { clearTimeout(temporCam); mapa.removeLayer(capaCamaras); } };
+
   async function abrirCajon(id, silencioso) {
     S.sel = id;
     const e = S.est.get(id);
     if (!e) return;
     $("cajon").classList.remove("oculto");
-    $("cajon-cab").innerHTML = `<h2>${esc(e.nombre)}</h2><div class="meta">${e.fuente === "AGROCABILDO" ? "AgroCabildo" : e.fuente} · código ${esc(e.codigo)} · ${VERT[e.vert]} · ${Math.round(e.alt ?? 0)} m · ${e.lat.toFixed(4)}, ${e.lon.toFixed(4)}</div>`;
+    $("cajon-cab").innerHTML = `<h2>${esc(e.nombre)}</h2><div class="meta">${e.fuente === "AGROCABILDO" ? "AgroCabildo" : e.fuente} · código ${esc(e.codigo)} · ${Math.round(e.alt ?? 0)} m · ${e.lat.toFixed(4)}, ${e.lon.toFixed(4)}</div>`;
     const ult = (S.porEst.get(id) || []).slice(-1)[0];
     const celdas = [["ta", "Temp."], ["hr", "Humedad"], ["prec24", "Prec. 24 h"], ["vv", "Viento"], ["vmax", "Racha"], ["pres", "Presión"]];
     $("cajon-actual").innerHTML = celdas.map(([v, t]) => {
@@ -827,7 +867,9 @@
     try {
       const c = await DATOS.config();
       S.horasVisor = c.horas_visor || 168;
+      S.windyKey = c.windy_key || "";
     } catch { }
+    $("fila-camaras").style.display = S.windyKey ? "" : "none";
     construirPeriodo();
     // ficha de estación: solo los rangos que caben en los datos disponibles
     document.querySelectorAll(".rango button").forEach(b => { if (+b.dataset.dias * 24 > Math.max(24, S.horasVisor) && EST) b.remove(); });

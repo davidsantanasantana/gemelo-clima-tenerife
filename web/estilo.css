@@ -74,7 +74,8 @@ select.con-error { border-color: var(--error); }
 
 #informe { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .fila-tiles { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-.fila-tiles > .tile:first-child { flex: 3 1 560px; }
+.fila-tiles > .tile:first-child { flex: 1 1 100%; }
+.fila-paneles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .col { flex: 2 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .tile { background: var(--caja); border: 1px solid var(--borde); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .tile h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--texto); }
@@ -85,7 +86,7 @@ select.con-error { border-color: var(--error); }
 
 /* KPI */
 #kpis, .kpis-fila { display: flex; flex-wrap: wrap; gap: 12px; }
-#kpis-mapa .kpi { flex: 1 1 calc(33.333% - 8px); padding: 10px 14px; }
+#kpis-mapa .kpi { flex: 1 1 calc(16.666% - 10px); min-width: 150px; padding: 10px 14px; }
 #kpis-mapa .kpi .v { font-size: 24px; }
 .kpi { flex: 1 1 160px; min-width: 0; background: var(--caja); border: 1px solid var(--borde); padding: 12px 16px; display: flex; flex-direction: column; gap: 3px; }
 .kpi .t { font-size: 12px; color: var(--suave); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -107,7 +108,7 @@ select.con-error { border-color: var(--error); }
 .kpi .d { font-size: 12px; color: var(--suave); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* mapa */
-#zona-mapa { position: relative; height: 560px; border: 1px solid var(--linea); }
+#zona-mapa { position: relative; height: min(72vh, 760px); min-height: 520px; border: 1px solid var(--linea); }
 #mapa { position: absolute; inset: 0; background: #f3f6f9; }
 .leaflet-container { background: #f3f6f9; font-family: inherit; }
 .atenuado .capa-fondo { filter: grayscale(1) contrast(.9) brightness(1.06); }
@@ -278,4 +279,25 @@ body[data-vista="estaciones"] .tabla-caja { max-height: none; }
   #cajon .asa { display: block; position: absolute; left: 50%; top: 6px; transform: translateX(-50%); width: 40px; height: 4px; border-radius: 2px;
     background: rgba(255,255,255,.6); z-index: 2; }
   #btn-cerrar { width: 40px; height: 40px; }
+}
+
+/* caja PN Cañadas del Teide (junto a avisos) */
+#kpis > .kpi { flex: 1 1 0; }
+.kpi.canadas { text-align: left; font: inherit; cursor: default; border-left: 4px solid var(--azul); }
+.kpi.canadas[data-id] { cursor: pointer; }
+.kpi.canadas .fila-c { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.kpi.canadas .spark polyline { fill: none; stroke: var(--azul); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+
+/* cámaras web */
+.ic-cam { background: var(--azul); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+.pop-cam b { display: block; margin-bottom: 6px; font-size: 13px; }
+.pop-cam img { display: block; width: 100%; max-width: 320px; border-radius: 4px; }
+.pop-cam .meta { color: var(--texto2, #5f6b7a); font-size: 11px; margin-top: 4px; }
+.pop-cam .credito { font-size: 10.5px; color: #5f6b7a; margin-top: 4px; }
+
+@media (max-width: 1100px) { .fila-paneles { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 760px) {
+  .fila-paneles { grid-template-columns: 1fr; gap: 10px; }
+  #kpis > .kpi { flex: 1 1 100%; }
+  #zona-mapa { height: 52vh; min-height: 300px; }
 }

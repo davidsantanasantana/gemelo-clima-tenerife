@@ -52,10 +52,6 @@
       <div id="filtro-fuentes"></div>
     </div>
     <div class="grupo">
-      <h3>Vertiente</h3>
-      <div id="filtro-vertiente"></div>
-    </div>
-    <div class="grupo">
       <h3>Periodo</h3>
       <div id="filtro-periodo" class="segmentado"></div>
     </div>
@@ -66,6 +62,7 @@
       <label class="fila sub"><input type="checkbox" id="chk-relieve"> Sombreado del relieve (MDT)</label>
       <label class="fila"><input type="checkbox" id="chk-etiquetas" checked> Valores sobre las estaciones</label>
       <label class="fila"><input type="checkbox" id="chk-flechas" checked> Flechas de viento</label>
+      <label class="fila" id="fila-camaras"><input type="checkbox" id="chk-camaras"> Cámaras web abiertas</label>
       <label class="fila columna">Opacidad de la superficie <input type="range" id="rng-opacidad" min="0.2" max="1" step="0.05" value="0.72"></label>
       <label class="fila columna">Fondo cartográfico <select id="sel-fondo"></select></label>
       <label class="fila"><input type="checkbox" id="chk-gris" checked> Fondo atenuado en grises</label>
@@ -95,25 +92,21 @@
         </div>
         <div id="kpis-mapa" class="kpis-fila"></div>
       </section>
-      <div class="col" data-d="tiempo">
-        <section class="tile" data-m="tendencias">
-          <h2 id="tit-tend">Tendencia</h2>
-          <div id="leyenda-tend" class="leyenda-linea"></div>
-          <div id="g-tend"></div>
-        </section>
-        <section class="tile" data-m="tendencias">
-          <h2 id="tit-top">Ranking</h2>
-          <div id="g-top" class="barras"></div>
-        </section>
-        <section class="tile" data-m="tendencias">
-          <h2>Viento · dirección dominante</h2>
-          <div id="g-rosa"></div>
-        </section>
-        <section class="tile" data-m="tendencias">
-          <h2>Perfil altitudinal <small>(hora seleccionada)</small></h2>
-          <div id="perfil" class="grafico-perfil"></div>
-        </section>
-      </div>
+    </div>
+
+    <div class="fila-paneles" data-d="tiempo">
+      <section class="tile" data-m="tendencias">
+        <h2 id="tit-top">Ranking</h2>
+        <div id="g-top" class="barras"></div>
+      </section>
+      <section class="tile" data-m="tendencias">
+        <h2>Viento · dirección dominante</h2>
+        <div id="g-rosa"></div>
+      </section>
+      <section class="tile" data-m="tendencias">
+        <h2>Perfil altitudinal <small>(hora seleccionada)</small></h2>
+        <div id="perfil" class="grafico-perfil"></div>
+      </section>
     </div>
 
     <div class="fila-tiles">
@@ -131,8 +124,9 @@
       <div class="texto-info">
         <p><b>Fuentes.</b> AEMET OpenData (observación convencional horaria, sin validar) y API Meteo del Cabildo de Tenerife (red AgroCabildo, datos diezminutales agregados a escala horaria). Cartografía: CNIG/IGN y GRAFCAN. Contorno insular: GRAFCAN.</p>
         <p><b>Actualización.</b> Las fuentes se descargan cada hora. Las horas se muestran en hora canaria.</p>
-        <p><b>Superficie interpolada.</b> Inverso de la distancia (IDW, potencia 2) recortado a la costa. En temperatura se reduce cada estación a nivel del mar con −6,5 °C/km y se devuelve a la cota del modelo digital del terreno. Con inversión del alisio esa corrección sobrestima el enfriamiento en cumbre.</p>
-        <p><b>Vertientes.</b> Norte y sur se separan por la dorsal Anaga–Las Cañadas–Teno; «cumbre» agrupa las estaciones por encima de 1.800 m.</p>
+        <p><b>Superficie interpolada.</b> Inverso de la distancia (IDW) recortado a la costa: potencia 2 con todas las estaciones; en precipitación potencia 3 y radio de 5 km, para que una estación aislada con lluvia no tiña zonas sin dato. Opcionalmente, en temperatura se reduce cada estación a nivel del mar con −6,5 °C/km y se devuelve a la cota del MDT.</p>
+        <p><b>PN Cañadas del Teide.</b> Media de las estaciones situadas dentro del Parque Nacional (contorno aproximado) por encima de 1.900 m.</p>
+        <p><b>Cámaras.</b> Imágenes de cámaras web públicas facilitadas por windy.com; se abren en su web de origen.</p>
         <p><b>Racha.</b> AgroCabildo no tiene sensor de racha: se usa el máximo de las medias diezminutales de la hora, que subestima la racha real.</p>
         <p><b>Datos provisionales.</b> No usar para fines oficiales sin validación.</p>
       </div>

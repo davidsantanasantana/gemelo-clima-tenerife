@@ -86,7 +86,8 @@ def generar_sitio(alm, cfg):
     with open(sw, "w", encoding="utf-8") as f:
         f.write(txt)
     with open(os.path.join(SITIO, "config.js"), "w", encoding="utf-8") as f:
-        f.write(f"window.GEMELO = {{ estatico: true, version: '{version}', horasVisor: {HORAS_VISOR} }};\n")
+        windy = json.dumps(os.environ.get("WINDY_API_KEY", "").strip())
+        f.write(f"window.GEMELO = {{ estatico: true, version: '{version}', horasVisor: {HORAS_VISOR}, windyKey: {windy} }};\n")
 
     d = os.path.join(SITIO, "data")
     isla = colector.isla(cfg, log)

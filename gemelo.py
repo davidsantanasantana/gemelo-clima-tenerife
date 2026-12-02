@@ -155,7 +155,8 @@ def crear_manejador(cfg, alm):
             try:
                 if u.path == "/api/config":
                     return self._json({"modo": cfg["general"].get("modo"), "horas_visor": horas_visor,
-                                       "variables": VARIABLES})
+                                       "variables": VARIABLES,
+                                       "windy_key": cfg["windy"].get("api_key", "") if cfg.has_section("windy") else ""})
                 if u.path == "/api/estado":
                     e = alm.estado()
                     e.update(ESTADO_PROG)

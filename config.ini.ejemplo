@@ -38,3 +38,7 @@ horas_tiempo_real = 6
 desfase_horas = 0
 ; si = en la consolidación nocturna se vuelve a pedir el día anterior completo (rellena huecos)
 relleno_diario = si
+
+[windy]
+; Opcional: clave gratuita de https://api.windy.com/keys (Webcams API) para la capa "Cámaras web abiertas"
+api_key =
