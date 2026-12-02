@@ -33,6 +33,7 @@ jobs:
       - name: Descargar datos y generar la app
         env:
           AEMET_API_KEY: ${{ secrets.AEMET_API_KEY }}
+          WINDY_API_KEY: ${{ secrets.WINDY_API_KEY }}
           URL_PUBLICADA: ${{ steps.pages.outputs.base_url }}
         run: python3 nube.py ciclo
 
