@@ -5,7 +5,8 @@ name: Actualizar datos y app
 
 on:
   schedule:
-    - cron: "25 * * * *"          # cada hora, minuto 25 (UTC). GitHub puede retrasarlo unos minutos.
+    - cron: "25 * * * *"          # cada hora, minuto 25 (UTC): descarga completa. GitHub puede retrasarlo.
+    - cron: "3-53/10 * * * *"     # cada 10 min (03, 13, 23…): solo el radar de AEMET
   workflow_dispatch:               # botón "Run workflow" en la pestaña Actions
 
 permissions:
@@ -30,12 +31,21 @@ jobs:
         id: pages
         uses: actions/configure-pages@v6
 
+      - name: Instalar Pillow (procesado de la imagen de radar)
+        run: python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+
       - name: Descargar datos y generar la app
         env:
           AEMET_API_KEY: ${{ secrets.AEMET_API_KEY }}
           WINDY_API_KEY: ${{ secrets.WINDY_API_KEY }}
           URL_PUBLICADA: ${{ steps.pages.outputs.base_url }}
-        run: python3 nube.py ciclo
+          RADAR_CODIGO: ${{ vars.RADAR_CODIGO }}
+        run: |
+          if [ "${{ github.event.schedule }}" = "3-53/10 * * * *" ]; then
+            python3 nube.py radar
+          else
+            python3 nube.py ciclo
+          fi
 
       - name: Subir la app
         uses: actions/upload-pages-artifact@v5
@@ -88,7 +98,7 @@ jobs:
   # Como ya no hay commits de datos, una vez al día se vuelve a «habilitar» este workflow por la API,
   # lo que reinicia ese plazo (mismo método que la acción keepalive-workflow en modo API).
   mantener:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' && github.event.schedule == '25 * * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
