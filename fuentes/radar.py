@@ -36,8 +36,8 @@ AX = (1.00082577, -0.000500383, 240.963112)
 AY = (-0.00310216, -1.00458995, 246.366870)
 R_T = 6371.0
 
-# zona que se publica: islas occidentales + Gran Canaria (las tormentas suelen entrar por el W/NW)
-BBOX = (-18.30, 27.40, -15.30, 29.50)        # oeste, sur, este, norte
+# zona que se publica: el círculo completo de 240 km (todo el archipiélago)
+BBOX = (-18.20, 25.75, -13.00, 30.30)        # oeste, sur, este, norte: todo el círculo del radar
 PASO_LON = 0.01                              # ≈ 1 km, la resolución nativa del producto
 
 _costa = None

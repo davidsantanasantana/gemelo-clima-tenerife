@@ -144,13 +144,14 @@
   }
 
   async function ponerFondo(k) {
+    k = k || $("sel-fondo").value || "ign_base";
     const f = FONDOS[k];
     const capa = await resolverCapa(f);
     if (capaFondo) mapa.removeLayer(capaFondo);
     capaFondo = L.tileLayer.wms(f.url, {
       layers: capa, format: f.fmt, transparent: false, version: "1.1.1", styles: "",
       attribution: f.atr + ATR_EXTRA, className: "capa-fondo", maxZoom: 19,
-      bounds: limitesIsla || undefined,
+      bounds: (S.modo === "radar" ? null : limitesIsla) || undefined,   // en radar, el mapa base completo
     }).addTo(mapa);
     capaFondo.on("tileerror", () => $("sel-fondo").classList.add("con-error"));
     capaFondo.on("load", () => $("sel-fondo").classList.remove("con-error"));
@@ -445,15 +446,17 @@
         b.textContent = c.n; b.dataset.v = k;
         b.onclick = () => { S.vari = k; S.modo = null; render(true); b.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
         cont.appendChild(b);
+        if (k === "prec24") {
+          const br = document.createElement("button");
+          br.textContent = "Radar AEMET"; br.dataset.v = "radar"; br.className = "op-radar";
+          br.onclick = () => { S.modo = "radar"; render(true); br.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
+          cont.appendChild(br);
+        }
       }
       const bc = document.createElement("button");
       bc.textContent = "Cámaras web"; bc.dataset.v = "camaras"; bc.className = "op-camaras";
       bc.onclick = () => { S.modo = "camaras"; render(true); bc.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
       cont.appendChild(bc);
-      const br = document.createElement("button");
-      br.textContent = "Radar AEMET"; br.dataset.v = "radar"; br.className = "op-camaras";
-      br.onclick = () => { S.modo = "radar"; render(true); br.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
-      cont.appendChild(br);
     }
   }
 
@@ -753,6 +756,7 @@
   }
   // ------------------------------------------------------------------ radar de AEMET (fotogramas de 10 min)
   mapa.createPane("radar").style.zIndex = 450;
+  const RADAR_CENTRO = [28.036, -15.609], RADAR_RADIO = 248000;   // del ajuste de la imagen de AEMET
   const R = { ind: null, i: -1, capa: null, play: null, refresco: null, vistaPrevia: null, rango: 18, paquetes: new Map() };
   // imagen de un fotograma: en la web van agrupados en paquetes horarios (base64); en local, una URL por imagen
   async function urlFotograma(f) {
@@ -823,14 +827,21 @@
       R.activo = true;
       R.vistaPrevia = { c: mapa.getCenter(), z: mapa.getZoom() };
       mapa.setMaxBounds(null); mapa.setMinZoom(6);
-      // Tenerife con La Gomera y el mar del oeste, por donde suelen entrar las tormentas
-      mapa.fitBounds([[27.85, -17.45], [28.75, -15.95]], { animate: false });
+      // todo el archipiélago con el círculo de alcance del radar (≈ 248 km alrededor de Gran Canaria)
+      ponerFondo();
+      R.circulo = L.circle(RADAR_CENTRO, { radius: RADAR_RADIO, pane: "radar", fill: false, color: AZUL(), weight: 1.5,
+        dashArray: "6 5", opacity: .9, interactive: false }).addTo(mapa);
+      R.centro = L.circleMarker(RADAR_CENTRO, { radius: 4, pane: "radar", color: "#fff", weight: 1.5, fillColor: AZUL(),
+        fillOpacity: 1, interactive: true }).bindTooltip("Radar de AEMET (Gran Canaria)").addTo(mapa);
+      mapa.fitBounds(R.circulo.getBounds(), { padding: [6, 6], animate: false });
       cargarRadar();
       R.refresco = setInterval(cargarRadar, 5 * 60 * 1000);
     } else if (!activo && R.activo) {
       R.activo = false;
       clearInterval(R.refresco); clearInterval(R.play); R.play = null;
       if (R.capa) { mapa.removeLayer(R.capa); R.capa = null; }
+      for (const k of ["circulo", "centro"]) if (R[k]) { mapa.removeLayer(R[k]); R[k] = null; }
+      ponerFondo();
       if (limitesIsla) mapa.setMaxBounds(limitesIsla.pad(0.2));
       if (R.vistaPrevia) mapa.setView(R.vistaPrevia.c, R.vistaPrevia.z, { animate: false });
       ajustarIsla();

@@ -322,3 +322,8 @@ body[data-vista="estaciones"] .tabla-caja { max-height: none; }
 #leyenda .radar-rango { display: flex; align-items: center; gap: 3px; margin-top: 6px; font-size: 11px; color: #5f6b7a; }
 #leyenda .radar-rango button { border: 1px solid var(--borde, #d5dce4); background: #fff; border-radius: 10px; padding: 1px 7px; font-size: 10.5px; cursor: pointer; color: #5f6b7a; }
 #leyenda .radar-rango button.activo { background: var(--azul); border-color: var(--azul); color: #fff; }
+#leyenda .radar-rango button { white-space: nowrap; }
+@media (max-width: 760px) {
+  .modo-radar ~ #leyenda, #zona-mapa:has(.modo-radar) #leyenda { width: 200px; }
+  #leyenda .radar-escala .rc { height: 8px; }
+}
