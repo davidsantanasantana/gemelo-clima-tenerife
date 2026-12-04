@@ -1,6 +1,6 @@
 {
-  "name": "Gemelo climático · Tenerife",
-  "short_name": "Clima TF",
+  "name": "Observación tiempo atmosférico · Tenerife",
+  "short_name": "Tiempo TF",
   "description": "Temperatura, humedad, precipitación y viento en tiempo real en Tenerife (AEMET y AgroCabildo).",
   "lang": "es",
   "start_url": "./",

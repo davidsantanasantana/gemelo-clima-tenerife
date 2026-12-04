@@ -30,8 +30,8 @@ def en_tenerife(lat, lon):
     return b["lat_min"] <= lat <= b["lat_max"] and b["lon_min"] <= lon <= b["lon_max"]
 
 
-def http_get(url, headers=None, timeout=60, reintentos=3, espera=5):
-    """GET que devuelve bytes. Reintenta en 429/5xx y errores de red."""
+def http_get(url, headers=None, timeout=60, reintentos=3, espera=5, con_cabeceras=False):
+    """GET que devuelve bytes (y las cabeceras si con_cabeceras). Reintenta en 429/5xx y errores de red."""
     h = {"User-Agent": UA, "Accept": "*/*"}
     h.update(headers or {})
     ultimo = None
@@ -39,7 +39,8 @@ def http_get(url, headers=None, timeout=60, reintentos=3, espera=5):
         try:
             req = urllib.request.Request(url, headers=h)
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
+                datos = r.read()
+                return (datos, dict(r.headers)) if con_cabeceras else datos
         except urllib.error.HTTPError as e:
             ultimo = e
             if e.code in (429, 500, 502, 503, 504):

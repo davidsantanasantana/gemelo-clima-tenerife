@@ -12,6 +12,7 @@ del PC (gemelo.py).
 
 Variables de entorno: AEMET_API_KEY (secreto del repositorio), URL_PUBLICADA (la da el workflow).
 """
+import base64
 import hashlib
 import json
 import os
@@ -26,7 +27,7 @@ sys.path.insert(0, RAIZ)
 import colector  # noqa: E402
 from almacen import VARIABLES, Almacen, iso_hora, ahora_utc  # noqa: E402
 from fuentes.comun import en_tenerife, http_get  # noqa: E402
-from fuentes import avisos, camaras  # noqa: E402
+from fuentes import avisos, camaras, radar  # noqa: E402
 
 DATOS = os.path.join(RAIZ, "datos")
 SITIO = os.path.join(RAIZ, "_site")
@@ -75,7 +76,8 @@ def capas_wms():
     return salida
 
 
-def generar_sitio(alm, cfg):
+def generar_sitio(alm, cfg, rapido=None):
+    """rapido = {'avisos': ..., 'camaras': ...} ya publicados: se reutilizan sin volver a pedirlos."""
     if os.path.exists(SITIO):
         shutil.rmtree(SITIO)
     shutil.copytree(os.path.join(RAIZ, "web"), SITIO)
@@ -111,15 +113,24 @@ def generar_sitio(alm, cfg):
     if prox <= ahora:
         prox += timedelta(hours=1)
     est.update({"modo": "nube", "en_curso": False, "proxima_actualizacion": prox.isoformat(),
-                "publicado": ahora.isoformat(timespec="seconds")})
+                "publicado": ahora.isoformat(timespec="seconds"),
+                # hora de la última descarga completa (AEMET + AgroCabildo); las de radar la heredan
+                "ultima_completa": (rapido or {}).get("ultima_completa") or ahora.isoformat(timespec="seconds")})
     _escribir_json(os.path.join(d, "estado.json"), est)
     if isla.disponible:
         _escribir_json(os.path.join(d, "isla.geojson"), isla.geojson)
     _escribir_json(os.path.join(d, "wms_capas.json"), capas_wms())
-    av = avisos.descargar(cfg["aemet"].get("api_key", ""), cfg["aemet"].get("url_avisos", avisos.URL_WEB))
+    if rapido and rapido.get("avisos"):
+        av = rapido["avisos"]
+    else:
+        av = avisos.descargar(cfg["aemet"].get("api_key", ""), cfg["aemet"].get("url_avisos", avisos.URL_WEB))
     _escribir_json(os.path.join(d, "avisos.json"), av)
     # inventario de cámaras (la clave de Windy se queda en el servidor de GitHub, no llega a la web)
-    _escribir_json(os.path.join(d, "camaras.json"), camaras.descargar(os.environ.get("WINDY_API_KEY", "").strip(), log))
+    if rapido and rapido.get("camaras"):
+        _escribir_json(os.path.join(d, "camaras.json"), rapido["camaras"])
+    else:
+        _escribir_json(os.path.join(d, "camaras.json"), camaras.descargar(os.environ.get("WINDY_API_KEY", "").strip(), log))
+    actualizar_radar(d, cfg)
     log(f"[avisos] {'nivel ' + av['nivel'] + ', ' + str(len(av['avisos'])) + ' avisos' if av['ok'] else 'ERROR ' + str(av['error'])}")
     log(f"[sitio] {len(ests)} estaciones, {len(obs)} obs en ventana → {os.path.relpath(SITIO, RAIZ)}/")
 
@@ -151,6 +162,102 @@ def recuperar_publicado(alm, url_base):
             pass
 
 
+# ---------------------------------------------------------------- radar (fotogramas de 10 min)
+# Se conservan 24 h (144 imágenes). Para no subir y bajar 144 ficheros en cada ejecución, las imágenes
+# se agrupan en paquetes horarios: data/radar/AAAAMMDDHH.json = {"AAAA-MM-DDTHH:MM+00:00": "<png base64>", ...}
+HORAS_RADAR = 24
+
+
+def _recuperar_radar(url_base):
+    """Índice y paquetes ya publicados → (entradas, {t: png_base64})."""
+    if not url_base:
+        return [], {}
+    url_base = url_base.rstrip("/")
+    try:
+        ind = json.loads(http_get(f"{url_base}/data/radar/indice.json?t={int(ahora_utc().timestamp())}",
+                                  timeout=30, reintentos=1).decode("utf-8"))
+    except Exception:
+        return [], {}
+    imagenes, entradas = {}, []
+    for paq in sorted({f["paquete"] for f in ind.get("fotogramas", []) if f.get("paquete")}):
+        try:
+            imagenes.update(json.loads(http_get(f"{url_base}/data/radar/{paq}", timeout=30, reintentos=2).decode("utf-8")))
+        except Exception as e:
+            log(f"[radar] no se pudo recuperar {paq}: {e}")
+    for f in ind.get("fotogramas", []):
+        if f["t"] in imagenes:
+            entradas.append(f)
+    return entradas, imagenes
+
+
+def actualizar_radar(carpeta_data, cfg):
+    """Añade el último fotograma de AEMET a los ya publicados y escribe data/radar/ (últimas 24 h)."""
+    url_base = os.environ.get("URL_PUBLICADA", "")
+    entradas, imagenes = _recuperar_radar(url_base)
+    meta = {"codigo": None, "error": None}
+    try:
+        cods = [c.strip() for c in (os.environ.get("RADAR_CODIGO") or cfg["aemet"].get("radar", "")).split(",") if c.strip()]
+        raw, t, cod = radar.descargar(cfg["aemet"].get("api_key", ""), **({"codigos": cods} if cods else {}), log=log)
+        h = radar.huella(raw)
+        if entradas and entradas[-1].get("huella") == h:
+            log(f"[radar] sin imagen nueva ({cod}); se mantiene la de {entradas[-1]['t']}")
+        else:
+            png, _, n_eco = radar.procesar(raw)
+            tt = t.isoformat(timespec="minutes")
+            entradas = [e for e in entradas if e["t"] != tt]
+            imagenes[tt] = base64.b64encode(png).decode("ascii")
+            entradas.append({"t": tt, "huella": h, "ecos": n_eco})
+            log(f"[radar] fotograma {t:%H:%M} UTC ({cod}): {n_eco} píxeles con eco")
+        meta["codigo"] = cod
+    except Exception as e:  # noqa: BLE001 — el radar nunca impide publicar el resto
+        meta["error"] = str(e)[:200]
+        log(f"[radar] ERROR {meta['error']}")
+    limite = (ahora_utc() - timedelta(hours=HORAS_RADAR)).isoformat(timespec="minutes")
+    entradas = sorted((e for e in entradas if e["t"] >= limite and e["t"] in imagenes), key=lambda e: e["t"])
+    dr = os.path.join(carpeta_data, "radar")
+    os.makedirs(dr, exist_ok=True)
+    paquetes = {}
+    for e in entradas:
+        e["paquete"] = e["t"][:13].replace("-", "").replace("T", "") + ".json"     # AAAAMMDDHH.json
+        paquetes.setdefault(e["paquete"], {})[e["t"]] = imagenes[e["t"]]
+    for nombre, contenido in paquetes.items():
+        with open(os.path.join(dr, nombre), "w", encoding="utf-8") as f:
+            json.dump(contenido, f, separators=(",", ":"))
+    o, s_, e_, n = radar.BBOX
+    _escribir_json(os.path.join(dr, "indice.json"), {
+        "fotogramas": entradas, "bounds": [[s_, o], [n, e_]], "codigo": meta["codigo"], "error": meta["error"],
+        "leyenda": [{"dbz": d, "color": "#%02x%02x%02x" % c} for c, d in radar.CLASES],
+        "actualizado": ahora_utc().isoformat(timespec="seconds")})
+    log(f"[radar] {len(entradas)} fotogramas publicados en {len(paquetes)} paquetes horarios")
+
+
+def ciclo_radar():
+    """Ejecución cada 10 min: solo el radar; el resto se republica tal cual estaba."""
+    cfg = colector.cargar_config()
+    cfg["general"]["carpeta_datos"] = DATOS
+    url_base = os.environ.get("URL_PUBLICADA", "").rstrip("/")
+    # si la última descarga completa tiene más de 75 min (p. ej. GitHub canceló la horaria), se hace completa
+    try:
+        est = json.loads(http_get(f"{url_base}/data/estado.json?t={int(ahora_utc().timestamp())}",
+                                  timeout=30, reintentos=1).decode("utf-8"))
+        ult = datetime.fromisoformat(est["ultima_completa"])
+    except Exception:
+        est, ult = {}, None
+    if ult is None or ahora_utc() - ult > timedelta(minutes=75):
+        log("[radar] la última descarga completa es antigua: se hace el ciclo completo")
+        return ciclo()
+    tmp = tempfile.mkdtemp()
+    alm = Almacen(os.path.join(tmp, "historico.sqlite"))
+    recuperar_publicado(alm, url_base)
+    rapido = {"ultima_completa": est.get("ultima_completa")}
+    for k in ("avisos", "camaras"):
+        try:
+            rapido[k] = json.loads(http_get(f"{url_base}/data/{k}.json", timeout=30, reintentos=1).decode("utf-8"))
+        except Exception:
+            rapido[k] = None
+    generar_sitio(alm, cfg, rapido=rapido)
+
+
 def ciclo():
     cfg = colector.cargar_config()
     cfg["general"]["modo"] = "real"
@@ -175,4 +282,4 @@ def solo_sitio():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "ciclo"
-    {"ciclo": ciclo, "sitio": solo_sitio}[cmd]()
+    {"ciclo": ciclo, "radar": ciclo_radar, "sitio": solo_sitio}[cmd]()

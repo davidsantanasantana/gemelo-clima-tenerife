@@ -309,3 +309,16 @@ body[data-vista="estaciones"] .tabla-caja { max-height: none; }
 .modo-camaras .leaflet-superficie-pane, .modo-camaras .leaflet-marker-pane, .modo-camaras .leaflet-tooltip-pane { display: none; }
 .lista-botones button.op-camaras { margin-top: 6px; }
 #leyenda .nota a { color: var(--azul); }
+
+/* modo «Radar AEMET»: se ve todo el entorno de la isla (sin máscara) y la capa de reflectividad */
+.modo-radar .leaflet-mascara-pane { display: none; }
+.capa-radar { image-rendering: pixelated; }
+#leyenda .radar-escala { display: flex; margin-top: 6px; border-radius: 3px; overflow: hidden; }
+#leyenda .radar-escala .rc { flex: 1; height: 10px; }
+#leyenda .radar-num { display: flex; justify-content: space-between; font-size: 10.5px; color: #5f6b7a; margin-top: 2px; }
+#leyenda .radar-ctrl { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+#leyenda .radar-ctrl button { border: 1px solid var(--borde, #d5dce4); background: #fff; border-radius: 4px; padding: 2px 7px; cursor: pointer; font-size: 11px; color: var(--azul); }
+#leyenda .radar-ctrl input { flex: 1; min-width: 60px; }
+#leyenda .radar-rango { display: flex; align-items: center; gap: 3px; margin-top: 6px; font-size: 11px; color: #5f6b7a; }
+#leyenda .radar-rango button { border: 1px solid var(--borde, #d5dce4); background: #fff; border-radius: 10px; padding: 1px 7px; font-size: 10.5px; cursor: pointer; color: #5f6b7a; }
+#leyenda .radar-rango button.activo { background: var(--azul); border-color: var(--azul); color: #fff; }

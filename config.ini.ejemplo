@@ -26,6 +26,10 @@ activo = si
 api_key = PON_AQUI_TU_API_KEY
 ; Página que abre la caja de avisos (avisos de Canarias en aemet.es)
 url_avisos = https://www.aemet.es/es/eltiempo/prediccion/avisos?k=coo
+; Radar de Las Palmas (imagen regional de OpenData, cada 10 min). Vacío = se prueban los códigos posibles
+radar =
+; Archivar en disco todas las imágenes de radar (datos/radar/AAAA/MM/DD/), sin límite de días
+radar_archivo = si
 
 [agrocabildo]
 ; API Meteo del Cabildo (https://datos.tenerife.es/api/meteo/latest/docs): pública, sin clave,

@@ -20,7 +20,7 @@ import threading
 import time
 import webbrowser
 import xml.etree.ElementTree as ET
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -30,7 +30,7 @@ sys.path.insert(0, RAIZ)
 import colector  # noqa: E402
 from almacen import VARIABLES, iso_hora, ahora_utc  # noqa: E402
 from fuentes.comun import en_tenerife, http_get  # noqa: E402
-from fuentes import avisos, camaras  # noqa: E402
+from fuentes import avisos, camaras, radar  # noqa: E402
 
 # Servidores de cartografía permitidos para la lectura de capacidades WMS (CNIG/IGN y GRAFCAN)
 HOSTS_WMS = ("www.ign.es", "ign.es", "servicios.idee.es", "wms-mapa-lidar.idee.es", "www.idee.es",
@@ -72,6 +72,59 @@ _lock_tarea = threading.Lock()
 ESTADO_PROG = {"proxima_actualizacion": None, "en_curso": False, "ultimo_resultado": None}
 AVISOS_CACHE = {"t": 0, "d": None}
 CAMARAS_CACHE = {"t": 0, "d": None}
+RADAR = {"t": 0, "huella": None, "error": None, "codigo": None}
+
+
+def _carpeta_radar(cfg):
+    return os.path.join(cfg["general"].get("carpeta_datos", "datos"), "radar")
+
+
+def radar_tick(cfg):
+    """Versión local: cada 5 min pide la imagen de AEMET y la ARCHIVA EN DISCO sin límite de días:
+    datos/radar/AAAA/MM/DD/HHMM.png (capa georreferenciada) y HHMM_aemet.<gif|png> (original)."""
+    if time.time() - RADAR["t"] < 300:
+        return
+    RADAR["t"] = time.time()
+    try:
+        cods = [c.strip() for c in cfg["aemet"].get("radar", "").split(",") if c.strip()]
+        raw, t, cod = radar.descargar(cfg["aemet"].get("api_key", ""), **({"codigos": cods} if cods else {}))
+        RADAR["codigo"], RADAR["error"] = cod, None
+        h = radar.huella(raw)
+        if h == RADAR["huella"]:
+            return
+        RADAR["huella"] = h
+        d = os.path.join(_carpeta_radar(cfg), t.strftime("%Y"), t.strftime("%m"), t.strftime("%d"))
+        os.makedirs(d, exist_ok=True)
+        ext = "gif" if raw[:3] == b"GIF" else "png"
+        with open(os.path.join(d, f"{t:%H%M}_aemet.{ext}"), "wb") as f:
+            f.write(raw)
+        png, _, n = radar.procesar(raw)
+        with open(os.path.join(d, f"{t:%H%M}.png"), "wb") as f:
+            f.write(png)
+        log(f"[radar] {t:%Y-%m-%d %H:%M} UTC archivado ({cod}, {n} px con eco)")
+    except Exception as e:  # noqa: BLE001
+        RADAR["error"] = str(e)[:200]
+
+
+def radar_local(cfg, horas=24):
+    """Índice de las imágenes archivadas en las últimas `horas`."""
+    base = _carpeta_radar(cfg)
+    ahora = datetime.now(timezone.utc)
+    fotos = []
+    for k in range(int(horas / 24) + 2):
+        dia = ahora - timedelta(days=k)
+        d = os.path.join(base, dia.strftime("%Y"), dia.strftime("%m"), dia.strftime("%d"))
+        if not os.path.isdir(d):
+            continue
+        for nombre in os.listdir(d):
+            if len(nombre) == 8 and nombre.endswith(".png"):
+                t = dia.replace(hour=int(nombre[:2]), minute=int(nombre[2:4]), second=0, microsecond=0)
+                if ahora - t <= timedelta(hours=horas):
+                    fotos.append({"t": t.isoformat(timespec="minutes"), "archivo": f"{t:%Y%m%d%H%M}.png"})
+    fotos.sort(key=lambda f: f["t"])
+    o, s_, e_, n_ = radar.BBOX
+    return {"fotogramas": fotos, "bounds": [[s_, o], [n_, e_]], "error": RADAR["error"], "codigo": RADAR["codigo"],
+            "leyenda": [{"dbz": d, "color": "#%02x%02x%02x" % c} for c, d in radar.CLASES]}
 
 
 def log(msg):
@@ -111,6 +164,8 @@ def programador(cfg, alm):
         if ahora.minute >= minuto and clave_hora != ultima_hora:
             ultima_hora = clave_hora
             lanzar_actualizacion(cfg, alm)
+        if cfg["aemet"].get("radar_archivo", "si").lower() in ("si", "sí", "1", "true"):
+            radar_tick(cfg)                       # radar cada 10 min (se comprueba cada 5), archivado en disco
         if (ahora.hour, ahora.minute) >= (hh, mm) and ultimo_dia != ahora.date():
             ultimo_dia = ahora.date()
             try:
@@ -167,6 +222,21 @@ def crear_manejador(cfg, alm):
                     if not isla.disponible:
                         return self._json({"error": "contorno no disponible"}, 404)
                     return self._json(isla.geojson)
+                if u.path == "/api/radar":
+                    return self._json(radar_local(cfg))
+                if u.path.startswith("/api/radar/img/"):
+                    nombre = u.path.rsplit("/", 1)[-1]          # AAAAMMDDHHMM.png
+                    ruta = os.path.join(_carpeta_radar(cfg), nombre[:4], nombre[4:6], nombre[6:8], nombre[8:12] + ".png")
+                    if not (len(nombre) == 16 and nombre[:12].isdigit() and os.path.isfile(ruta)):
+                        return self._json({"error": "no existe"}, 404)
+                    with open(ruta, "rb") as f:
+                        png = f.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(png)))
+                    self.end_headers()
+                    self.wfile.write(png)
+                    return
                 if u.path == "/api/camaras":
                     if time.time() - CAMARAS_CACHE["t"] > 3600:
                         clave = cfg["windy"].get("api_key", "") if cfg.has_section("windy") else ""

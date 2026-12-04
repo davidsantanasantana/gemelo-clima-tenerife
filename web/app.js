@@ -74,6 +74,8 @@
   const cacheSeries = new Map();
   const DATOS = {
     config: () => EST ? Promise.resolve({ horas_visor: window.GEMELO.horasVisor || 72}) : json("/api/config"),
+    radar: () => EST ? json(fresco("data/radar/indice.json")) : json("/api/radar"),
+    radarImg: f => EST ? "data/radar/" + f : "/api/radar/img/" + f,
     camaras: () => EST ? json(fresco("data/camaras.json")) : json("/api/camaras"),
     estado: () => EST ? json(fresco("data/estado.json")) : json("/api/estado"),
     ventana: h => EST ? json(fresco("data/ventana.json")) : json(`/api/ventana?horas=${h}`),
@@ -441,13 +443,17 @@
       for (const [k, c] of Object.entries(VARS)) {
         const b = document.createElement("button");
         b.textContent = c.n; b.dataset.v = k;
-        b.onclick = () => { S.vari = k; S.verCamaras = false; render(true); b.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
+        b.onclick = () => { S.vari = k; S.modo = null; render(true); b.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
         cont.appendChild(b);
       }
       const bc = document.createElement("button");
       bc.textContent = "Cámaras web"; bc.dataset.v = "camaras"; bc.className = "op-camaras";
-      bc.onclick = () => { S.verCamaras = true; render(true); bc.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
+      bc.onclick = () => { S.modo = "camaras"; render(true); bc.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
       cont.appendChild(bc);
+      const br = document.createElement("button");
+      br.textContent = "Radar AEMET"; br.dataset.v = "radar"; br.className = "op-camaras";
+      br.onclick = () => { S.modo = "radar"; render(true); br.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
+      cont.appendChild(br);
     }
   }
 
@@ -482,7 +488,8 @@
   }
 
   function renderLeyenda() {
-    if (S.verCamaras) {
+    if (S.modo === "radar") { leyendaRadar(); return; }
+    if (S.modo === "camaras") {
       $("leyenda").innerHTML = `<b>Cámaras web</b> <span style="color:#5f6b7a">(${S.nCamaras ?? "…"})</span>
         <div class="nota">Pulsa una cámara para ver la imagen. Fuente: <a href="https://www.windy.com/" target="_blank" rel="noopener">windy.com</a></div>`;
       return;
@@ -695,15 +702,17 @@
     const n = S.porHora.get(t)?.size || 0;
     const fin = S.idx === S.horas.length - 1;
     $("lbl-tiempo").innerHTML = `${G.fmtCompleto.format(t)} <small>h. canaria · ${n} est.${fin ? " · último dato" : ""}</small>`;
-    $("tit-mapa").textContent = S.verCamaras ? "Cámaras web abiertas · Tenerife" : `${VARS[S.vari].n} (${VARS[S.vari].u}) · ${G.fmtCompleto.format(t)}`;
+    $("tit-mapa").textContent = S.modo === "camaras" ? "Cámaras web abiertas · Tenerife" : S.modo === "radar" ? "Radar de AEMET · reflectividad cada 10 min" : `${VARS[S.vari].n} (${VARS[S.vari].u}) · ${G.fmtCompleto.format(t)}`;
   }
 
   let temporizadorSup = null;
   function render(cambioVariable) {
-    const activa = S.verCamaras ? "camaras" : S.vari;
+    const activa = S.modo || S.vari;
     document.querySelectorAll("#selector-variable button, #chips button").forEach(b => b.classList.toggle("activo", b.dataset.v === activa));
-    mapa.getContainer().classList.toggle("modo-camaras", !!S.verCamaras);
-    if (S.verCamaras) cargarCamaras(); else mapa.removeLayer(capaCamaras);
+    mapa.getContainer().classList.toggle("modo-camaras", !!S.modo);
+    mapa.getContainer().classList.toggle("modo-radar", S.modo === "radar");
+    if (S.modo === "camaras") cargarCamaras(); else mapa.removeLayer(capaCamaras);
+    modoRadar(S.modo === "radar");
     $("fila-lapse").style.display = S.vari === "ta" ? "" : "none";
     renderTiempo(); renderMarcadores(); renderLeyenda(); renderKPIs(); renderPerfil();
     renderTop(); renderTabla(); renderRosa();
@@ -719,7 +728,7 @@
     html: `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="#fff" d="M4 7h3l2-2h6l2 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zm8 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>` });
   let camarasCargadas = false;
   async function cargarCamaras() {
-    if (!S.verCamaras) return;
+    if (S.modo !== "camaras") return;
     if (!camarasCargadas) {
       let d;
       try { d = await DATOS.camaras(); } catch (err) { d = { ok: false, error: err.message, camaras: [] }; }
@@ -742,6 +751,92 @@
     }
     capaCamaras.addTo(mapa);
   }
+  // ------------------------------------------------------------------ radar de AEMET (fotogramas de 10 min)
+  mapa.createPane("radar").style.zIndex = 450;
+  const R = { ind: null, i: -1, capa: null, play: null, refresco: null, vistaPrevia: null, rango: 18, paquetes: new Map() };
+  // imagen de un fotograma: en la web van agrupados en paquetes horarios (base64); en local, una URL por imagen
+  async function urlFotograma(f) {
+    if (!f.paquete) return DATOS.radarImg(f.archivo);
+    if (!R.paquetes.has(f.paquete)) R.paquetes.set(f.paquete, json(fresco("data/radar/" + f.paquete)).catch(() => ({})));
+    const p = await R.paquetes.get(f.paquete);
+    return p[f.t] ? "data:image/png;base64," + p[f.t] : null;
+  }
+  const RADAR_MMH = { 12: "0,2", 18: "0,5", 24: "1,2", 30: "2,7", 36: "6,5", 42: "15", 48: "37", 54: "87", 60: "205", 66: "490", 72: "> 1000" };
+  const fmtRad = new Intl.DateTimeFormat("es-ES", { timeZone: "Atlantic/Canary", hour: "2-digit", minute: "2-digit" });
+  async function cargarRadar() {
+    try { R.ind = await DATOS.radar(); } catch (err) { R.ind = { fotogramas: [], error: err.message }; }
+    const n = (R.ind.fotogramas || []).length;
+    if (R.i < 0 || R.i >= n - 2) R.i = n - 1;          // por defecto (y si se estaba en el final), el último
+    const vivos = new Set((R.ind.fotogramas || []).map(f => f.paquete));
+    for (const k of [...R.paquetes.keys()]) if (!vivos.has(k)) R.paquetes.delete(k);
+    const ult = (R.ind.fotogramas || []).at(-1);
+    if (ult?.paquete) R.paquetes.delete(ult.paquete);   // el paquete de la hora en curso crece: se vuelve a pedir
+    pintarRadar(); leyendaRadar();
+  }
+  async function pintarRadar() {
+    const f = R.ind?.fotogramas?.[R.i];
+    if (!f) { if (R.capa) { mapa.removeLayer(R.capa); R.capa = null; } return; }
+    const pedido = R.i;
+    const url = await urlFotograma(f), b = R.ind.bounds;
+    if (pedido !== R.i || !url || !R.activo) return;        // llegó tarde (otro fotograma pedido) o modo cerrado
+    if (!R.capa) R.capa = L.imageOverlay(url, b, { pane: "radar", opacity: 0.85, interactive: false, className: "capa-radar" }).addTo(mapa);
+    else R.capa.setUrl(url);
+  }
+  function leyendaRadar() {
+    if (S.modo !== "radar") return;
+    const fs = R.ind?.fotogramas || [], f = fs[Math.max(0, Math.min(fs.length - 1, R.i))];
+    const clases = (R.ind?.leyenda || []).map(c => `<span class="rc" style="background:${c.color}" title="${c.dbz} dBZ ≈ ${RADAR_MMH[c.dbz]} mm/h"></span>`).join("");
+    const hace = f ? Math.round((Date.now() - Date.parse(f.t)) / 60000) : null;
+    $("leyenda").innerHTML = `<b>Radar · reflectividad</b> <span style="color:#5f6b7a">(dBZ)</span>
+      <div class="radar-escala">${clases}</div>
+      <div class="radar-num"><span>12</span><span>30</span><span>48</span><span>72</span></div>
+      <div class="nota">≈ 0,2 · 2,7 · 37 · &gt;1000 mm/h (Marshall-Palmer, orientativo)</div>
+      ${fs.length ? `<div class="radar-ctrl">
+        <button id="rad-ant" title="Anterior">◀</button><button id="rad-play" title="Animar">${R.play ? "❚❚" : "▶"}</button><button id="rad-sig" title="Siguiente">▶︎</button>
+        <input type="range" id="rad-pos" min="0" max="${fs.length - 1}" value="${R.i}">
+      </div>
+      <div class="radar-rango">Animar: ${[[6, "1 h"], [18, "3 h"], [72, "12 h"], [144, "24 h"]].map(([v, t]) =>
+        `<button data-r="${v}" class="${R.rango === v ? "activo" : ""}">${t}</button>`).join("")}</div>
+      <div class="nota"><b>${fmtRad.format(Date.parse(f.t))}</b> h. canaria${hace != null ? (hace < 120 ? ` · hace ${hace} min` : ` · hace ${Math.round(hace / 60)} h`) : ""} · ${fs.length} imágenes (24 h)</div>`
+      : `<div class="nota">${R.ind?.error ? "Radar no disponible: " + esc(R.ind.error) : "Todavía no hay imágenes de radar."}</div>`}
+      <div class="nota">El radar no ve bien la llovizna de alisio por debajo del haz. Fuente: © AEMET</div>`;
+    const ir = i => { R.i = Math.max(0, Math.min(fs.length - 1, i)); pintarRadar(); leyendaRadar(); };
+    if ($("rad-ant")) {
+      $("rad-ant").onclick = () => ir(R.i - 1);
+      $("rad-sig").onclick = () => ir(R.i + 1);
+      $("rad-pos").oninput = e => ir(+e.target.value);
+      const inicio = () => Math.max(0, fs.length - R.rango);
+      $("rad-play").onclick = () => {
+        if (R.play) { clearInterval(R.play); R.play = null; leyendaRadar(); return; }
+        if (R.i >= fs.length - 1 || R.i < inicio()) R.i = inicio();
+        R.play = setInterval(() => ir(R.i >= fs.length - 1 ? inicio() : R.i + 1), R.rango > 72 ? 250 : R.rango > 18 ? 400 : 700);
+        pintarRadar(); leyendaRadar();
+      };
+      document.querySelectorAll("#leyenda .radar-rango button").forEach(bt => bt.onclick = () => {
+        R.rango = +bt.dataset.r;
+        if (R.play) { clearInterval(R.play); R.play = null; $("rad-play").onclick(); } else leyendaRadar();
+      });
+    }
+  }
+  function modoRadar(activo) {
+    if (activo && !R.activo) {
+      R.activo = true;
+      R.vistaPrevia = { c: mapa.getCenter(), z: mapa.getZoom() };
+      mapa.setMaxBounds(null); mapa.setMinZoom(6);
+      // Tenerife con La Gomera y el mar del oeste, por donde suelen entrar las tormentas
+      mapa.fitBounds([[27.85, -17.45], [28.75, -15.95]], { animate: false });
+      cargarRadar();
+      R.refresco = setInterval(cargarRadar, 5 * 60 * 1000);
+    } else if (!activo && R.activo) {
+      R.activo = false;
+      clearInterval(R.refresco); clearInterval(R.play); R.play = null;
+      if (R.capa) { mapa.removeLayer(R.capa); R.capa = null; }
+      if (limitesIsla) mapa.setMaxBounds(limitesIsla.pad(0.2));
+      if (R.vistaPrevia) mapa.setView(R.vistaPrevia.c, R.vistaPrevia.z, { animate: false });
+      ajustarIsla();
+    }
+  }
+
   mapa.createPane("camaras").style.zIndex = 640;
 
   async function abrirCajon(id, silencioso) {
