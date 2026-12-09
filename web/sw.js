@@ -3,7 +3,7 @@
    - Datos (data/*.json): primero red; sin conexión, último dato guardado.
    - Teselas WMS (IGN/GRAFCAN) y MDT: caché limitada para abrir rápido y ver el mapa sin cobertura. */
 const VERSION = "__VERSION__";
-const C_APP = "app-" + VERSION, C_DATOS = "datos", C_TESELAS = "teselas";
+const C_APP = "app-" + VERSION, C_DATOS = "datos", C_TESELAS = "teselas-v2";
 const MAX_TESELAS = 800;
 const V = "?v=" + VERSION;
 const APP = ["./", "index.html", "estilo.css" + V, "app.js" + V, "graficos.js" + V, "config.js" + V, "manifest.webmanifest",
@@ -14,7 +14,7 @@ self.addEventListener("install", e => {
   e.waitUntil(caches.open(C_APP).then(c => c.addAll(APP.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("app-") && k !== C_APP).map(k => caches.delete(k))))
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => (k.startsWith("app-") && k !== C_APP) || k === "teselas").map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -49,12 +49,18 @@ self.addEventListener("fetch", e => {
     return;
   }
   if (/ign\.es|idee\.es|grafcan\.es|elevation-tiles-prod/.test(url.host + url.pathname)) {
+    // primero la red; la copia guardada solo se usa sin conexión. Nunca se guardan respuestas opacas ni
+    // errores: antes una tesela fallida quedaba guardada y se veía en gris para siempre.
     e.respondWith(caches.open(C_TESELAS).then(async c => {
-      const hit = await c.match(req);
-      if (hit) return hit;
-      const r = await fetch(req);
-      if (r.ok || r.type === "opaque") { c.put(req, r.clone()); recortar(C_TESELAS, MAX_TESELAS); }
-      return r;
+      try {
+        const r = await fetch(req);
+        if (r.ok) { c.put(req, r.clone()); recortar(C_TESELAS, MAX_TESELAS); }
+        return r;
+      } catch (err) {
+        const hit = await c.match(req);
+        if (hit) return hit;
+        throw err;
+      }
     }));
   }
 });

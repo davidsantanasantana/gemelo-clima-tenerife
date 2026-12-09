@@ -118,9 +118,12 @@
   // ---- Fondos WMS oficiales: CNIG/IGN y GRAFCAN. Los nombres de capa se confirman leyendo
   //      GetCapabilities a través del servidor local (/api/wms_capas); si falla se usa el preferido.
   const FONDOS = {
-    ign_base:   { n: "IGN Base", g: "CNIG / IGN", url: "https://www.ign.es/wms-inspire/ign-base", capas: ["IGNBaseTodo"], fmt: "image/png", atr: "© CNIG – Instituto Geográfico Nacional (CC BY 4.0)" },
+    // IGN Base y PNOA: servicio de teselas WMTS (precalculadas, mucho más rápido y estable que pedir cada tesela al WMS)
+    ign_base:   { n: "IGN Base", g: "CNIG / IGN", url: "https://www.ign.es/wms-inspire/ign-base", capas: ["IGNBaseTodo"], fmt: "image/png",
+                  wmts: "https://www.ign.es/wmts/ign-base?service=WMTS&request=GetTile&version=1.0.0&format=image/png&layer=IGNBaseTodo&style=default&tilematrixset=GoogleMapsCompatible&tilematrix={z}&tilerow={y}&tilecol={x}", atr: "© CNIG – Instituto Geográfico Nacional (CC BY 4.0)" },
     ign_mtn:    { n: "Mapa ráster MTN", g: "CNIG / IGN", url: "https://www.ign.es/wms-inspire/mapa-raster", capas: ["mtn_rasterizado"], fmt: "image/png", atr: "© CNIG – Instituto Geográfico Nacional (CC BY 4.0)" },
-    ign_pnoa:   { n: "Ortofoto PNOA máx. actualidad", g: "CNIG / IGN", url: "https://www.ign.es/wms-inspire/pnoa-ma", capas: ["OI.OrthoimageCoverage"], fmt: "image/jpeg", atr: "PNOA © CNIG – Instituto Geográfico Nacional (CC BY 4.0)" },
+    ign_pnoa:   { n: "Ortofoto PNOA máx. actualidad", g: "CNIG / IGN", url: "https://www.ign.es/wms-inspire/pnoa-ma", capas: ["OI.OrthoimageCoverage"], fmt: "image/jpeg",
+                  wmts: "https://www.ign.es/wmts/pnoa-ma?service=WMTS&request=GetTile&version=1.0.0&format=image/jpeg&layer=OI.OrthoimageCoverage&style=default&tilematrixset=GoogleMapsCompatible&tilematrix={z}&tilerow={y}&tilecol={x}", atr: "PNOA © CNIG – Instituto Geográfico Nacional (CC BY 4.0)" },
     ign_mdt:    { n: "Relieve (MDT)", g: "CNIG / IGN", url: "https://servicios.idee.es/wms-inspire/mdt", capas: ["Relieve", "EL.GridCoverage"], fmt: "image/png", atr: "MDT © CNIG – Instituto Geográfico Nacional (CC BY 4.0)" },
     gc_mti:     { n: "Mapa Topográfico Integrado", g: "GRAFCAN", url: "https://idecan2.grafcan.es/ServicioWMS/MTI", capas: ["WMS_MTI", "MTI"], fmt: "image/png", atr: "© GRAFCAN – IDECanarias" },
     gc_orto:    { n: "OrtoExpress", g: "GRAFCAN", url: "https://idecan1.grafcan.es/ServicioWMS/OrtoExpress", capas: ["ortoexpress"], fmt: "image/jpeg", atr: "OrtoExpress © GRAFCAN – IDECanarias" },
@@ -146,14 +149,30 @@
   async function ponerFondo(k) {
     k = k || $("sel-fondo").value || "ign_base";
     const f = FONDOS[k];
-    const capa = await resolverCapa(f);
+    const comunes = {
+      attribution: f.atr + ATR_EXTRA, className: "capa-fondo", maxZoom: 19, keepBuffer: 4,
+      bounds: (S.modo === "radar" ? null : limitesIsla && limitesIsla.pad(0.5)) || undefined,   // en radar, el mapa base completo
+    };
+    const nueva = f.wmts && !f.wmtsFalla
+      ? L.tileLayer(f.wmts, { ...comunes, maxNativeZoom: 19 })
+      : L.tileLayer.wms(f.url, { ...comunes, layers: await resolverCapa(f), format: f.fmt, transparent: false, version: "1.1.1", styles: "" });
     if (capaFondo) mapa.removeLayer(capaFondo);
-    capaFondo = L.tileLayer.wms(f.url, {
-      layers: capa, format: f.fmt, transparent: false, version: "1.1.1", styles: "",
-      attribution: f.atr + ATR_EXTRA, className: "capa-fondo", maxZoom: 19,
-      bounds: (S.modo === "radar" ? null : limitesIsla) || undefined,   // en radar, el mapa base completo
-    }).addTo(mapa);
-    capaFondo.on("tileerror", () => $("sel-fondo").classList.add("con-error"));
+    capaFondo = nueva.addTo(mapa);
+    // una tesela que falla (servidor lento, corte) se reintenta 2 veces antes de dejarla en gris
+    let fallos = 0, cargadas = 0;
+    capaFondo.on("tileerror", ev => {
+      const img = ev.tile, n = +(img.dataset.reintentos || 0);
+      if (n < 2) {
+        img.dataset.reintentos = n + 1;
+        setTimeout(() => { img.src = ev.tile.src.replace(/([?&])_r=\d+/, "") + (ev.tile.src.includes("?") ? "&" : "?") + "_r=" + (n + 1); }, 800 * (n + 1));
+        return;
+      }
+      fallos++;
+      $("sel-fondo").classList.add("con-error");
+      // si el WMTS falla de forma sistemática al principio, se vuelve al WMS clásico
+      if (f.wmts && !f.wmtsFalla && fallos >= 6 && cargadas === 0) { f.wmtsFalla = true; ponerFondo(k); }
+    });
+    capaFondo.on("tileload", () => { cargadas++; });
     capaFondo.on("load", () => $("sel-fondo").classList.remove("con-error"));
   }
 
@@ -444,6 +463,7 @@
       for (const [k, c] of Object.entries(VARS)) {
         const b = document.createElement("button");
         b.textContent = c.n; b.dataset.v = k;
+        if (k === S.vari && !S.modo) b.classList.add("activo");       // Temperatura marcada desde el principio
         b.onclick = () => { S.vari = k; S.modo = null; render(true); b.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); };
         cont.appendChild(b);
         if (k === "prec24") {
@@ -909,7 +929,7 @@
     cargarAvisos();
     let e;
     try { e = await DATOS.estado(); } catch { $("st-ultimo").textContent = "sin conexión"; return; }
-    S.modo = e.modo;
+    S.modoServidor = e.modo;          // ¡no confundir con S.modo (vista: radar, cámaras)!
     const ins = $("insignia-modo");
     ins.textContent = e.modo === "demo" ? "demo · datos sintéticos" : "tiempo real";
     ins.className = "insignia " + (e.modo === "demo" ? "demo" : "real");
@@ -993,7 +1013,14 @@
   // al volver a la app (p. ej. desde segundo plano en el móvil) se comprueba si hay datos nuevos
   document.addEventListener("visibilitychange", () => { if (!document.hidden) sondearEstado(); });
 
+  // al abrir, siempre Temperatura y las opciones por defecto (el navegador no restaura estados anteriores)
+  window.addEventListener("pageshow", ev => { if (ev.persisted) location.reload(); });
+
   (async function iniciar() {
+    S.vari = "ta"; S.modo = null;
+    for (const [id, v] of [["chk-superficie", false], ["chk-lapse", false], ["chk-relieve", false],
+                           ["chk-etiquetas", true], ["chk-flechas", true], ["chk-gris", true]]) if ($(id)) $(id).checked = v;
+    if ($("rng-opacidad")) $("rng-opacidad").value = 0.72;
     construirSelector();
     construirSelectorFondo();
     await cargarIsla();
