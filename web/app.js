@@ -257,22 +257,28 @@
     return p;
   }
 
-  // ------------------------------------------------------------------ capa de superficie interpolada
-  const CapaSuperficie = L.GridLayer.extend({
-    createTile(coords, done) {
-      const tile = document.createElement("canvas");
-      tile.width = tile.height = 256;
-      // IDW directo: el MDT solo se descarga si se pide corrección altitudinal o sombreado
-      const usaMDT = (VARS[S.vari].lapse && $("chk-lapse").checked) || $("chk-relieve").checked;
-      (usaMDT ? obtenerDEM(coords.z, coords.x, coords.y) : Promise.resolve(null)).then(dem => {
-        try { pintarTesela(tile, coords, dem); } catch (e) { console.error(e); }
-        done(null, tile);
-      });
-      return tile;
-    },
-  });
-  const superficie = new CapaSuperficie({ pane: "superficie", opacity: 0.72, maxNativeZoom: 13, minZoom: 8, updateWhenZooming: false, keepBuffer: 1 });
-  superficie.addTo(mapa);
+  // ------------------------------------------------------------------ superficie interpolada (kriging)
+  // Se calcula una rejilla de ~250 m sobre Tenerife (una vez por hora y variable), se colorea por clases
+  // con isolíneas, se recorta a la costa y se coloca como imagen sobre el mapa.
+  const METODO_AUTO = { ta: "ked", hr: "ok", prec: "sk", prec24: "sk", vv: "ok", vmax: "ok", pres: "ked", rad: "ok" };
+  const VARIOG = {             // valores de partida del variograma (km); el ajuste los afina con los datos
+    ta: { rango: 15, rMin: 4, rMax: 60, nug: 0.1, sillMin: 0.05 },
+    hr: { rango: 10, rMin: 3, rMax: 40, nug: 0.1, sillMin: 1 },
+    prec: { rango: 6, rMin: 2, rMax: 25, nug: 0.15, sillMin: 1e-4 },
+    prec24: { rango: 10, rMin: 3, rMax: 40, nug: 0.15, sillMin: 1e-4 },
+    vv: { rango: 8, rMin: 2, rMax: 30, nug: 0.2, sillMin: 0.5 },
+    vmax: { rango: 8, rMin: 2, rMax: 30, nug: 0.2, sillMin: 0.5 },
+    pres: { rango: 20, rMin: 5, rMax: 80, nug: 0.05, sillMin: 0.01 },
+    rad: { rango: 12, rMin: 3, rMax: 50, nug: 0.15, sillMin: 10 },
+  };
+  const CLASES = {             // bandas de color e isolíneas
+    ta: { paso: 1, iso: 2 }, hr: { paso: 5, iso: 10 }, vv: { paso: 5, iso: 10 }, vmax: { paso: 10, iso: 20 },
+    pres: { paso: 5, iso: 10 }, rad: { paso: 50, iso: 100 },
+    prec: { cortes: [0.1, 0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 30, 40] },
+    prec24: { cortes: [0.1, 1, 2, 5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200] },
+  };
+  const NOMBRE_METODO = { ked: "Kriging con deriva de altitud", ok: "Kriging ordinario", sk: "Kriging simple (lluvia, media 0)", idw: "IDW mejorado (residuos de altitud, 10 vecinas)" };
+  const SUP = { capa: null, clave: "", rejilla: null, info: null, demPromesa: null };
 
   function puntosActuales() {
     const out = [];
@@ -285,81 +291,172 @@
     return out;
   }
 
-  function pintarTesela(tile, coords, dem) {
-    const cfg = VARS[S.vari];
-    if (!$("chk-superficie").checked || !cfg.sup) return;
-    const pts = puntosActuales();
-    if (pts.length < 3) return;
-    const z = coords.z, ox = coords.x * 256, oy = coords.y * 256;
-    const lapse = cfg.lapse && $("chk-lapse").checked;
-    const relieve = $("chk-relieve").checked && dem;
-    const P = pts.map(p => {
-      const q = mapa.project([p.e.lat, p.e.lon], z);
-      return { x: q.x - ox, y: q.y - oy, v: lapse ? p.v + LAPSE * (p.e.alt || 0) : p.v, alt: p.e.alt || 0 };
+  // rejilla fija sobre la isla: coordenadas Mercator para la imagen, km locales para el kriging,
+  // máscara de tierra (rasterizando el contorno de GRAFCAN) y altitud (MDT Terrarium, zoom 11)
+  function rejillaIsla() {
+    if (SUP.rejilla) return Promise.resolve(SUP.rejilla);
+    if (SUP.demPromesa) return SUP.demPromesa;
+    const b = limitesIsla || L.latLngBounds([27.98, -16.95], [28.62, -16.10]);
+    const Z = 11, p0 = mapa.project(b.getNorthWest(), Z), p1 = mapa.project(b.getSouthEast(), Z);
+    const nx = 330, celda = (p1.x - p0.x) / nx, ny = Math.round((p1.y - p0.y) / celda);
+    const lat0 = b.getCenter().lat, kx = 111.32 * Math.cos(lat0 * Math.PI / 180), ky = 110.57, lon0 = b.getCenter().lng;
+    const X = new Float32Array(nx * ny), Y = new Float32Array(nx * ny), ALT = new Float32Array(nx * ny);
+    // máscara: el contorno insular pintado en un lienzo del tamaño de la rejilla
+    const cm = document.createElement("canvas"); cm.width = nx; cm.height = ny;
+    const cx = cm.getContext("2d");
+    if (anillosIsla) {
+      cx.beginPath();
+      for (const an of anillosIsla) {
+        an.forEach((ll, i) => { const q = mapa.project(ll, Z); const u = (q.x - p0.x) / celda, v = (q.y - p0.y) / celda; i ? cx.lineTo(u, v) : cx.moveTo(u, v); });
+        cx.closePath();
+      }
+      cx.fillStyle = "#000"; cx.fill("evenodd");
+    } else { cx.fillRect(0, 0, nx, ny); }
+    const mk = cx.getImageData(0, 0, nx, ny).data, MASK = new Uint8Array(nx * ny);
+    const tiles = new Map();
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i, px = p0.x + (i + 0.5) * celda, py = p0.y + (j + 0.5) * celda;
+      const ll = mapa.unproject([px, py], Z);
+      X[k] = (ll.lng - lon0) * kx; Y[k] = (ll.lat - lat0) * ky;
+      MASK[k] = mk[k * 4 + 3] > 100 ? 1 : 0;
+      const t = `${Math.floor(px / 256)}/${Math.floor(py / 256)}`;
+      if (!tiles.has(t)) tiles.set(t, []);
+      tiles.get(t).push([k, px % 256 | 0, py % 256 | 0]);
+    }
+    SUP.demPromesa = Promise.all([...tiles.entries()].map(([t, lista]) => {
+      const [tx, ty] = t.split("/").map(Number);
+      return obtenerDEM(Z, tx, ty).then(dem => {
+        for (const [k, u, v] of lista) ALT[k] = dem ? Math.max(0, dem[v * 256 + u]) : NaN;
+        return !!dem;
+      });
+    })).then(oks => {
+      SUP.rejilla = { nx, ny, X, Y, ALT, MASK, conMDT: oks.every(Boolean), kx, ky, lat0, lon0,
+        bounds: L.latLngBounds(mapa.unproject(p0, Z), mapa.unproject([p0.x + nx * celda, p0.y + ny * celda], Z)) };
+      SUP.demPromesa = null;
+      return SUP.rejilla;
     });
-    const ctx = tile.getContext("2d");
-    const img = ctx.createImageData(256, 256), D = img.data;
-    const paso = dem ? (z >= 12 ? 1 : 2) : 1;   // celdas de 1–2 px de pantalla
-    const latC = mapa.unproject([ox + 128, oy + 128], z).lat;
-    const mpp = 156543.03392 * Math.cos(latC * Math.PI / 180) / Math.pow(2, z);   // m/píxel
-    // IDW local: solo estaciones dentro del radio, con peso que se anula suavemente en el borde
+    return SUP.demPromesa;
+  }
+
+  function quitarSuperficie() { if (SUP.capa) { mapa.removeLayer(SUP.capa); SUP.capa = null; } SUP.clave = ""; SUP.info = null; }
+
+  async function actualizarSuperficie() {
+    const cfg = VARS[S.vari];
+    if (S.modo || !$("chk-superficie").checked || !cfg.sup) { quitarSuperficie(); return; }
+    const pts = puntosActuales();
+    const metodoSel = $("sel-metodo").value || "auto";
+    const clave = [S.vari, S.idx, metodoSel, $("chk-relieve").checked, $("chk-isolineas").checked, pts.length,
+      pts.reduce((s, p) => s + p.v, 0).toFixed(3)].join("|");
+    if (clave === SUP.clave && SUP.capa) return;
+    SUP.clave = clave;
+    if (pts.length < 4) { quitarSuperficie(); return; }
+    const R = await rejillaIsla();
+    if (clave !== SUP.clave) return;                      // entretanto se pidió otra cosa
+    let metodo = metodoSel === "auto" ? METODO_AUTO[S.vari] : metodoSel;
+    if (metodo === "ked" && !R.conMDT) metodo = "ok";      // sin MDT no hay altitud en la rejilla
     const esPrec = S.vari === "prec" || S.vari === "prec24";
-    const pot = esPrec ? 3 : 2, radioPx = esPrec ? 5000 / mpp : Infinity, R2 = radioPx * radioPx;   // resto: IDW global
-    const az = 315 * Math.PI / 180, alt = 45 * Math.PI / 180;
-    for (let py = 0; py < 256; py += paso) {
-      for (let px = 0; px < 256; px += paso) {
-        const cx = px + paso / 2, cy = py + paso / 2;
-        let elev = null;
-        if (dem) {
-          elev = dem[(cy | 0) * 256 + (cx | 0)];
-          if (!anillosIsla && elev <= 0.5) continue;     // mar (si no hay contorno insular)
-          if (elev < 0) elev = 0;
-        }
-        let sw = 0, sv = 0, sa = 0, dmin = Infinity;
-        for (let i = 0; i < P.length; i++) {
-          const dx = P[i].x - cx, dy = P[i].y - cy;
-          const d2 = dx * dx + dy * dy + 1;
-          if (d2 < dmin) dmin = d2;
-          if (d2 >= R2) continue;
-          const t = 1 - d2 / R2;
-          const w = t * t / (pot === 3 ? d2 * Math.sqrt(d2) : d2);
-          sw += w; sv += w * P[i].v; sa += w * P[i].alt;
-        }
-        if (!(sw > 0)) continue;
-        const alfa = esPrec ? Math.min(1, (radioPx - Math.sqrt(dmin)) / (0.35 * radioPx)) : 1;   // fundido en el borde del radio
-        let v = sv / sw;
-        if (lapse) v -= LAPSE * (elev != null ? elev : sa / sw);
+    if (esPrec && !pts.some(p => p.v >= (cfg.umbral || 0.1))) { quitarSuperficie(); SUP.clave = clave; SUP.info = { sinLluvia: true }; renderLeyenda(); return; }
+    // la lluvia se interpola en raíz cuadrada (reparte mejor los valores extremos) y se deshace al final
+    const tr = esPrec ? v => Math.sqrt(Math.max(0, v)) : v => v, inv = esPrec ? v => v * v : v => v;
+    const P = pts.map(p => ({ x: (p.e.lon - R.lon0) * R.kx, y: (p.e.lat - R.lat0) * R.ky, v: tr(p.v), alt: p.e.alt || 0 }));
+    const modelo = Interp.crearModelo(P, { metodo, def: VARIOG[S.vari], altitud: metodo === "idw" && R.conMDT, inv });
+    let vmin = Infinity, vmax = -Infinity;
+    for (const p of pts) { vmin = Math.min(vmin, p.v); vmax = Math.max(vmax, p.v); }
+    const holg = (vmax - vmin) * 0.25;
+    const lo = metodo === "ked" ? -Infinity : vmin - holg, hi = metodo === "ked" ? Infinity : vmax + holg;
+    const G = new Float32Array(R.nx * R.ny).fill(NaN);
+    for (let k = 0; k < G.length; k++) {
+      if (!R.MASK[k]) continue;
+      let v = inv(modelo.predecir(R.X[k], R.Y[k], R.ALT[k] || 0));
+      v = Math.min(hi, Math.max(lo, v));
+      if (S.vari === "hr") v = Math.min(100, Math.max(0, v));
+      if (esPrec || S.vari === "vv" || S.vari === "vmax" || S.vari === "rad") v = Math.max(0, v);
+      G[k] = v;
+    }
+    SUP.info = { metodo, rmse: modelo.rmse, variograma: modelo.info.variograma, n: pts.length };
+    pintarRejilla(G, R, cfg);
+    renderLeyenda();
+  }
+
+  function cortesDe(vari, vmin, vmax) {
+    const c = CLASES[vari];
+    if (c.cortes) return { bandas: c.cortes, iso: c.cortes };
+    const a = Math.floor(vmin / c.paso) * c.paso, b = Math.ceil(vmax / c.paso) * c.paso, bandas = [], iso = [];
+    for (let v = a; v <= b + 1e-9; v += c.paso) bandas.push(+v.toFixed(6));
+    for (let v = Math.ceil(a / c.iso) * c.iso; v <= b + 1e-9; v += c.iso) iso.push(+v.toFixed(6));
+    return { bandas, iso };
+  }
+
+  function pintarRejilla(G, R, cfg) {
+    const { nx, ny } = R, E = 3, W = nx * E, H = ny * E;
+    let gmin = Infinity, gmax = -Infinity;
+    for (const v of G) if (v === v) { if (v < gmin) gmin = v; if (v > gmax) gmax = v; }
+    const { bandas, iso } = cortesDe(S.vari, gmin, gmax);
+    const colorBanda = v => {       // color del centro de la banda en la que cae v
+      let i = 0; while (i < bandas.length && v >= bandas[i]) i++;
+      if (i === 0) return cfg.umbral ? null : colorRGB(S.vari, bandas[0]);
+      const a = bandas[i - 1], b = i < bandas.length ? bandas[i] : a + (a - (bandas[i - 2] ?? a - 1));
+      return colorRGB(S.vari, (a + b) / 2);
+    };
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const ctx = cv.getContext("2d"), img = ctx.createImageData(W, H), D = img.data;
+    const relieve = $("chk-relieve").checked && R.conMDT;
+    const az = 315 * Math.PI / 180, el = 45 * Math.PI / 180, dxm = (R.X[1] - R.X[0]) * 1000;
+    for (let y = 0; y < H; y++) {
+      const gy = (y + 0.5) / E - 0.5, j0 = Math.max(0, Math.min(ny - 2, Math.floor(gy))), fy = Math.min(1, Math.max(0, gy - j0));
+      for (let x = 0; x < W; x++) {
+        const gx = (x + 0.5) / E - 0.5, i0 = Math.max(0, Math.min(nx - 2, Math.floor(gx))), fx = Math.min(1, Math.max(0, gx - i0));
+        const k = j0 * nx + i0, a = G[k], b = G[k + 1], c = G[k + nx], d = G[k + nx + 1];
+        let v;
+        if (a === a && b === b && c === c && d === d) v = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+        else { const kk = Math.round(gy) * nx + Math.round(gx); v = G[Math.max(0, Math.min(G.length - 1, kk))]; }
+        if (!(v === v)) continue;
         if (cfg.umbral && v < cfg.umbral) continue;
-        let [r, g, b] = colorRGB(S.vari, v);
+        const col = colorBanda(v);
+        if (!col) continue;
+        let [r, g, bb] = col;
         if (relieve) {
-          const xa = Math.max(0, cx - paso) | 0, xb = Math.min(255, cx + paso) | 0;
-          const ya = Math.max(0, cy - paso) | 0, yb = Math.min(255, cy + paso) | 0;
-          const dzdx = (dem[(cy | 0) * 256 + xb] - dem[(cy | 0) * 256 + xa]) / ((xb - xa) * mpp);
-          const dzdy = (dem[yb * 256 + (cx | 0)] - dem[ya * 256 + (cx | 0)]) / ((yb - ya) * mpp);
-          const pend = Math.atan(1.6 * Math.hypot(dzdx, dzdy));
-          const asp = Math.atan2(dzdy, -dzdx);
-          let sh = Math.sin(alt) * Math.cos(pend) + Math.cos(alt) * Math.sin(pend) * Math.cos(az - Math.PI / 2 - asp);
-          sh = 0.55 + 0.6 * Math.max(0, sh);
-          r *= sh; g *= sh; b *= sh;
-        }
-        for (let yy = py; yy < py + paso; yy++) {
-          for (let xx = px; xx < px + paso; xx++) {
-            const o = (yy * 256 + xx) * 4;
-            D[o] = r; D[o + 1] = g; D[o + 2] = b; D[o + 3] = 255 * alfa;
+          const i = Math.round(gx), j = Math.round(gy);
+          if (i > 0 && i < nx - 1 && j > 0 && j < ny - 1) {
+            const kk = j * nx + i;
+            const dzdx = (R.ALT[kk + 1] - R.ALT[kk - 1]) / (2 * dxm), dzdy = (R.ALT[kk - nx] - R.ALT[kk + nx]) / (2 * dxm);
+            const pend = Math.atan(1.5 * Math.hypot(dzdx, dzdy)), asp = Math.atan2(dzdy, -dzdx);
+            let sh = Math.sin(el) * Math.cos(pend) + Math.cos(el) * Math.sin(pend) * Math.cos(az - Math.PI / 2 - asp);
+            sh = 0.6 + 0.5 * Math.max(0, sh);
+            r *= sh; g *= sh; bb *= sh;
           }
+        }
+        const o = (y * W + x) * 4;
+        D[o] = r; D[o + 1] = g; D[o + 2] = bb; D[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    if ($("chk-isolineas").checked) {
+      const segs = Interp.isolineas(G, nx, ny, iso);
+      ctx.strokeStyle = "rgba(30,40,55,.55)"; ctx.lineWidth = 1.1; ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (const [x1, y1, x2, y2] of segs) { ctx.moveTo((x1 + 0.5) * E, (y1 + 0.5) * E); ctx.lineTo((x2 + 0.5) * E, (y2 + 0.5) * E); }
+      ctx.stroke();
+      // etiquetas: una por isolínea en la celda más central de su recorrido
+      ctx.font = "600 13px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const porNivel = new Map();
+      for (const s of segs) { if (!porNivel.has(s[4])) porNivel.set(s[4], []); porNivel.get(s[4]).push(s); }
+      for (const [z, lista] of porNivel) {
+        if (lista.length < 12) continue;
+        const pasoEt = Math.max(1, Math.floor(lista.length / 3));
+        for (let q = Math.floor(pasoEt / 2); q < lista.length; q += pasoEt) {
+          const s = lista[q], xm = ((s[0] + s[2]) / 2 + 0.5) * E, ym = ((s[1] + s[3]) / 2 + 0.5) * E;
+          const t = z.toLocaleString("es-ES", { maximumFractionDigits: 1 });
+          ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.strokeText(t, xm, ym);
+          ctx.fillStyle = "rgba(30,40,55,.9)"; ctx.fillText(t, xm, ym);
         }
       }
     }
-    if (!anillosIsla) { ctx.putImageData(img, 0, 0); return; }
-    // recorte exacto a la línea de costa de Tenerife
-    const tmp = document.createElement("canvas"); tmp.width = tmp.height = 256;
-    tmp.getContext("2d").putImageData(img, 0, 0);
-    ctx.save(); ctx.beginPath();
-    for (const an of anillosIsla) {
-      an.forEach((ll, i) => { const q = mapa.project(ll, z); i ? ctx.lineTo(q.x - ox, q.y - oy) : ctx.moveTo(q.x - ox, q.y - oy); });
-      ctx.closePath();
-    }
-    ctx.clip(); ctx.drawImage(tmp, 0, 0); ctx.restore();
+    const url = cv.toDataURL("image/png");
+    const op = +$("rng-opacidad").value;
+    if (SUP.capa) SUP.capa.setUrl(url);
+    else SUP.capa = L.imageOverlay(url, R.bounds, { pane: "superficie", opacity: op, interactive: false, className: "capa-superficie" }).addTo(mapa);
+    SUP.bandas = { bandas, umbral: cfg.umbral };
   }
 
   // ------------------------------------------------------------------ datos
@@ -522,9 +619,16 @@
       const tt = c.raiz ? t * t : t;
       return c.dom[0] + (c.dom[1] - c.dom[0]) * tt;
     });
-    let nota = !$("chk-superficie").checked ? "" : (S.vari === "prec" || S.vari === "prec24") ? "IDW local: potencia 3, radio 5 km" : "IDW directo (potencia 2) entre estaciones";
-    if (S.vari === "ta" && $("chk-lapse").checked) nota = "Superficie reducida con −6,5 °C/km sobre el MDT";
-    if (!c.sup) nota = "Sin superficie: la presión en estación depende de la cota";
+    let nota = "";
+    if ($("chk-superficie").checked && SUP.info) {
+      const I = SUP.info;
+      if (I.sinLluvia) nota = "Sin lluvia en la red: no hay superficie";
+      else {
+        nota = NOMBRE_METODO[I.metodo] + ` · ${I.n} estaciones`;
+        if (I.variograma) nota += ` · alcance ${Math.round(I.variograma.rango)} km`;
+        if (I.rmse != null) nota += ` · error de validación cruzada ±${I.rmse.toFixed(c.dec || 1).replace(".", ",")} ${c.u}`;
+      }
+    }
     if (S.vari === "vmax" || S.vari === "vv") nota = "AgroCabildo: racha ≈ máx. de medias diezminutales";
     $("leyenda").innerHTML = `<b>${c.n}</b> <span style="color:#5f6b7a">(${c.u})</span>
       <div class="barra" style="background:linear-gradient(90deg,${ramp.join(",")})"></div>
@@ -736,11 +840,10 @@
     mapa.getContainer().classList.toggle("modo-radar", S.modo === "radar");
     if (S.modo === "camaras") cargarCamaras(); else mapa.removeLayer(capaCamaras);
     modoRadar(S.modo === "radar");
-    $("fila-lapse").style.display = S.vari === "ta" ? "" : "none";
     renderTiempo(); renderMarcadores(); renderLeyenda(); renderKPIs(); renderPerfil();
     renderTop(); renderTabla(); renderRosa();
     clearTimeout(temporizadorSup);
-    temporizadorSup = setTimeout(() => superficie.redraw(), cambioVariable ? 0 : 60);
+    temporizadorSup = setTimeout(() => actualizarSuperficie().catch(e => console.error(e)), cambioVariable ? 0 : 60);
   }
 
   // ------------------------------------------------------------------ cajón de estación
@@ -976,8 +1079,8 @@
       S.idx++; $("rng-tiempo").value = S.idx; render();
     }, 700);
   };
-  ["chk-superficie", "chk-lapse", "chk-relieve", "chk-etiquetas", "chk-flechas"].forEach(id => $(id).onchange = () => render(true));
-  $("rng-opacidad").oninput = ev => superficie.setOpacity(+ev.target.value);
+  ["chk-superficie", "chk-relieve", "chk-isolineas", "chk-etiquetas", "chk-flechas", "sel-metodo"].forEach(id => $(id).onchange = () => render(true));
+  $("rng-opacidad").oninput = ev => SUP.capa && SUP.capa.setOpacity(+ev.target.value);
   $("sel-fondo").onchange = ev => ponerFondo(ev.target.value);
   $("chk-gris").onchange = ev => mapa.getContainer().classList.toggle("atenuado", ev.target.checked);
   if (EST) $("btn-actualizar").title = "Recargar datos";
@@ -1018,9 +1121,10 @@
 
   (async function iniciar() {
     S.vari = "ta"; S.modo = null;
-    for (const [id, v] of [["chk-superficie", false], ["chk-lapse", false], ["chk-relieve", false],
+    for (const [id, v] of [["chk-superficie", false], ["chk-relieve", false], ["chk-isolineas", true],
                            ["chk-etiquetas", true], ["chk-flechas", true], ["chk-gris", true]]) if ($(id)) $(id).checked = v;
     if ($("rng-opacidad")) $("rng-opacidad").value = 0.72;
+    if ($("sel-metodo")) $("sel-metodo").value = "auto";
     construirSelector();
     construirSelectorFondo();
     await cargarIsla();

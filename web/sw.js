@@ -6,7 +6,7 @@ const VERSION = "__VERSION__";
 const C_APP = "app-" + VERSION, C_DATOS = "datos", C_TESELAS = "teselas-v2";
 const MAX_TESELAS = 800;
 const V = "?v=" + VERSION;
-const APP = ["./", "index.html", "estilo.css" + V, "app.js" + V, "graficos.js" + V, "config.js" + V, "manifest.webmanifest",
+const APP = ["./", "index.html", "estilo.css" + V, "app.js" + V, "graficos.js" + V, "interp.js" + V, "config.js" + V, "manifest.webmanifest",
   "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css", "iconos/icono-192.png"];
 
 self.addEventListener("install", e => {

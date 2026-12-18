@@ -58,7 +58,13 @@
     <div class="grupo">
       <h3>Mapa</h3>
       <label class="fila"><input autocomplete="off" type="checkbox" id="chk-superficie"> Superficie interpolada</label>
-      <label class="fila sub" id="fila-lapse"><input autocomplete="off" type="checkbox" id="chk-lapse"> Corrección altitudinal con MDT (−6,5 °C/km)</label>
+      <label class="fila sub columna">Método <select id="sel-metodo" autocomplete="off">
+        <option value="auto">Automático (recomendado)</option>
+        <option value="ked">Kriging con deriva de altitud</option>
+        <option value="ok">Kriging ordinario</option>
+        <option value="idw">IDW mejorado</option>
+      </select></label>
+      <label class="fila sub"><input autocomplete="off" type="checkbox" id="chk-isolineas" checked> Isolíneas</label>
       <label class="fila sub"><input autocomplete="off" type="checkbox" id="chk-relieve"> Sombreado del relieve (MDT)</label>
       <label class="fila"><input autocomplete="off" type="checkbox" id="chk-etiquetas" checked> Valores sobre las estaciones</label>
       <label class="fila"><input autocomplete="off" type="checkbox" id="chk-flechas" checked> Flechas de viento</label>
@@ -174,6 +180,7 @@
 <script src="config.js?v=__VERSION__"></script>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="graficos.js?v=__VERSION__"></script>
+  <script src="interp.js?v=__VERSION__"></script>
 <script src="app.js?v=__VERSION__"></script>
 </body>
 </html>
