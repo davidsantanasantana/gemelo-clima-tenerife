@@ -330,7 +330,7 @@
         return !!dem;
       });
     })).then(oks => {
-      SUP.rejilla = { nx, ny, X, Y, ALT, MASK, conMDT: oks.every(Boolean), kx, ky, lat0, lon0,
+      SUP.rejilla = { nx, ny, X, Y, ALT, MASK, conMDT: oks.every(Boolean), kx, ky, lat0, lon0, Z, p0, celda,
         bounds: L.latLngBounds(mapa.unproject(p0, Z), mapa.unproject([p0.x + nx * celda, p0.y + ny * celda], Z)) };
       SUP.demPromesa = null;
       return SUP.rejilla;
@@ -338,7 +338,11 @@
     return SUP.demPromesa;
   }
 
-  function quitarSuperficie() { if (SUP.capa) { mapa.removeLayer(SUP.capa); SUP.capa = null; } SUP.clave = ""; SUP.info = null; }
+  function quitarSuperficie() {
+    if (SUP.capa) { mapa.removeLayer(SUP.capa); SUP.capa = null; }
+    if (SUP.iso) { mapa.removeLayer(SUP.iso); SUP.iso = null; }
+    SUP.clave = ""; SUP.info = null;
+  }
 
   async function actualizarSuperficie() {
     const cfg = VARS[S.vari];
@@ -388,7 +392,7 @@
   }
 
   function pintarRejilla(G, R, cfg) {
-    const { nx, ny } = R, E = 3, W = nx * E, H = ny * E;
+    const { nx, ny } = R, E = 4, W = nx * E, H = ny * E;
     let gmin = Infinity, gmax = -Infinity;
     for (const v of G) if (v === v) { if (v < gmin) gmin = v; if (v > gmax) gmax = v; }
     const { bandas, iso } = cortesDe(S.vari, gmin, gmax);
@@ -431,32 +435,42 @@
       }
     }
     ctx.putImageData(img, 0, 0);
-    if ($("chk-isolineas").checked) {
-      const segs = Interp.isolineas(G, nx, ny, iso);
-      ctx.strokeStyle = "rgba(30,40,55,.55)"; ctx.lineWidth = 1.1; ctx.lineJoin = "round";
-      ctx.beginPath();
-      for (const [x1, y1, x2, y2] of segs) { ctx.moveTo((x1 + 0.5) * E, (y1 + 0.5) * E); ctx.lineTo((x2 + 0.5) * E, (y2 + 0.5) * E); }
-      ctx.stroke();
-      // etiquetas: una por isolínea en la celda más central de su recorrido
-      ctx.font = "600 13px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      const porNivel = new Map();
-      for (const s of segs) { if (!porNivel.has(s[4])) porNivel.set(s[4], []); porNivel.get(s[4]).push(s); }
-      for (const [z, lista] of porNivel) {
-        if (lista.length < 12) continue;
-        const pasoEt = Math.max(1, Math.floor(lista.length / 3));
-        for (let q = Math.floor(pasoEt / 2); q < lista.length; q += pasoEt) {
-          const s = lista[q], xm = ((s[0] + s[2]) / 2 + 0.5) * E, ym = ((s[1] + s[3]) / 2 + 0.5) * E;
-          const t = z.toLocaleString("es-ES", { maximumFractionDigits: 1 });
-          ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.strokeText(t, xm, ym);
-          ctx.fillStyle = "rgba(30,40,55,.9)"; ctx.fillText(t, xm, ym);
-        }
-      }
-    }
     const url = cv.toDataURL("image/png");
     const op = +$("rng-opacidad").value;
     if (SUP.capa) SUP.capa.setUrl(url);
     else SUP.capa = L.imageOverlay(url, R.bounds, { pane: "superficie", opacity: op, interactive: false, className: "capa-superficie" }).addTo(mapa);
     SUP.bandas = { bandas, umbral: cfg.umbral };
+    pintarIsolineas(G, R, iso);
+  }
+
+  // isolíneas y sus valores como vectores (SVG) y texto HTML: nítidos a cualquier zoom y pantalla
+  mapa.createPane("isolineas").style.zIndex = 360;
+  function pintarIsolineas(G, R, iso) {
+    if (SUP.iso) { mapa.removeLayer(SUP.iso); SUP.iso = null; }
+    if (!$("chk-isolineas").checked) return;
+    const { nx, ny, Z, p0, celda } = R;
+    const aLL = (gx, gy) => mapa.unproject([p0.x + (gx + 0.5) * celda, p0.y + (gy + 0.5) * celda], Z);
+    const segs = Interp.isolineas(G, nx, ny, iso);
+    const grupo = L.layerGroup();
+    const lineas = segs.map(([x1, y1, x2, y2]) => [aLL(x1, y1), aLL(x2, y2)]);
+    if (lineas.length) L.polyline(lineas, { pane: "isolineas", color: "#000000", weight: 0.9, opacity: 0.7, interactive: false, smoothFactor: 0 }).addTo(grupo);
+    // etiquetas: hasta 3 por nivel, repartidas a lo largo de sus segmentos
+    const porNivel = new Map();
+    for (const sg of segs) { if (!porNivel.has(sg[4])) porNivel.set(sg[4], []); porNivel.get(sg[4]).push(sg); }
+    const puestas = [];
+    for (const [z, lista] of porNivel) {
+      if (lista.length < 10) continue;
+      const n = Math.min(3, Math.floor(lista.length / 25) + 1), paso = Math.floor(lista.length / n);
+      for (let q = Math.floor(paso / 2); q < lista.length; q += paso) {
+        const sg = lista[q], gx = (sg[0] + sg[2]) / 2, gy = (sg[1] + sg[3]) / 2;
+        if (puestas.some(([px, py]) => Math.hypot(px - gx, py - gy) < 18)) continue;   // sin amontonar
+        puestas.push([gx, gy]);
+        const t = z.toLocaleString("es-ES", { maximumFractionDigits: 1 });
+        L.marker(aLL(gx, gy), { pane: "isolineas", interactive: false, keyboard: false,
+          icon: L.divIcon({ className: "etq-iso", html: t, iconSize: null }) }).addTo(grupo);
+      }
+    }
+    SUP.iso = grupo.addTo(mapa);
   }
 
   // ------------------------------------------------------------------ datos

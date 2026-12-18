@@ -327,3 +327,9 @@ body[data-vista="estaciones"] .tabla-caja { max-height: none; }
   .modo-radar ~ #leyenda, #zona-mapa:has(.modo-radar) #leyenda { width: 200px; }
   #leyenda .radar-escala .rc { height: 8px; }
 }
+
+/* valores de las isolíneas: texto pequeño y nítido con halo blanco */
+.etq-iso { width: auto !important; height: auto !important; margin: 0 !important; transform-origin: center; }
+.etq-iso { font: 600 10px/1 system-ui, -apple-system, "Segoe UI", sans-serif; color: #c62828; white-space: nowrap;
+  translate: -50% -50%; pointer-events: none;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 1px 0 0 #fff, -1px 0 0 #fff, 0 1px 0 #fff, 0 -1px 0 #fff; }
