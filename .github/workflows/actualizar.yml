@@ -38,6 +38,7 @@ jobs:
         env:
           AEMET_API_KEY: ${{ secrets.AEMET_API_KEY }}
           WINDY_API_KEY: ${{ secrets.WINDY_API_KEY }}
+          GRAFCAN_API_KEY: ${{ secrets.GRAFCAN_API_KEY }}
           URL_PUBLICADA: ${{ steps.pages.outputs.base_url }}
           RADAR_CODIGO: ${{ vars.RADAR_CODIGO }}
         run: |
