@@ -129,7 +129,8 @@
     gc_orto:    { n: "OrtoExpress", g: "GRAFCAN", url: "https://idecan1.grafcan.es/ServicioWMS/OrtoExpress", capas: ["ortoexpress"], fmt: "image/jpeg", atr: "OrtoExpress © GRAFCAN – IDECanarias" },
     gc_sombras: { n: "Sombreado del relieve", g: "GRAFCAN", url: "https://idecan1.grafcan.es/ServicioWMS/MDSombras", capas: ["WMS_HS", "sombras"], fmt: "image/png", atr: "© GRAFCAN – IDECanarias" },
   };
-  const ATR_EXTRA = " · Contorno insular: GRAFCAN · MDT para interpolación: AWS Terrain Tiles · Datos: AEMET, AgroCabildo (Cabildo de Tenerife)";
+  const ATR_EXTRA = " · Contorno insular: GRAFCAN · MDT para interpolación: AWS Terrain Tiles · Datos: AEMET, AgroCabildo (Cabildo de Tenerife), Gobierno de Canarias (GRAFCAN)";
+  const NOMBRE_FUENTE = f => f === "AGROCABILDO" ? "AgroCabildo" : f;
   let capaFondo = null, limitesIsla = null;
 
   async function resolverCapa(f) {
@@ -555,7 +556,7 @@
       const r = valor(id, S.idx, S.vari);
       const sin = r.v == null;
       const col = sin ? "#b8c0ca" : css(colorRGB(S.vari, r.v));
-      const cls = ["mk", e.fuente === "AGROCABILDO" ? "agro" : "", sin ? "sin" : "", r.viejo ? "viejo" : ""].join(" ");
+      const cls = ["mk", e.fuente === "AGROCABILDO" ? "agro" : e.fuente === "GRAFCAN" ? "gc" : "", sin ? "sin" : "", r.viejo ? "viejo" : ""].join(" ");
       let html = `<div class="${cls}">`;
       if (flechas && !sin && r.dv != null && r.v > 1) html += flechaSVG(r.dv, col);
       else html += `<div class="p" style="background:${col}"></div>`;
@@ -602,7 +603,7 @@
   function construirFiltros() {
     const ests = [...S.est.values()];
     const fuentes = [...new Set(ests.map(e => e.fuente))].sort();
-    casillas($("filtro-fuentes"), fuentes.map(f => [f, f === "AGROCABILDO" ? "AgroCabildo" : f, ests.filter(e => e.fuente === f).length]), S.fuentesOcultas);
+    casillas($("filtro-fuentes"), fuentes.map(f => [f, NOMBRE_FUENTE(f), ests.filter(e => e.fuente === f).length]), S.fuentesOcultas);
   }
   function construirPeriodo() {
     const cont = $("filtro-periodo");
@@ -648,7 +649,7 @@
       <div class="barra" style="background:linear-gradient(90deg,${ramp.join(",")})"></div>
       <div class="marcas">${marcas.map(v => `<span>${Math.round(v)}</span>`).join("")}</div>
       ${nota ? `<div class="nota">${nota}</div>` : ""}
-      <div class="nota">● AEMET &nbsp; ■ AgroCabildo</div>`;
+      <div class="nota">● AEMET &nbsp; ■ AgroCabildo &nbsp; ◆ GRAFCAN</div>`;
   }
 
   function extremos(vari) {
@@ -748,7 +749,7 @@
       k("Mínima", T ? fmt("ta", T.min.v) : "—", "°C", T ? lugar(T.min) : "") +
       k("Lluvia 24 h máx.", P ? fmt("prec24", P.max.v) : "—", "mm", P ? (P.max.v >= 0.1 ? lugar(P.max) : "sin lluvia en la red") : "") +
       k("Racha máxima", R ? fmt("vmax", R.max.v) : "—", "km/h", R ? lugar(R.max) : "") +
-      k("Estaciones activas", conDato.length, `/ ${total.length}`, `AEMET ${porF("AEMET")} · AgroCabildo ${porF("AGROCABILDO")}`);
+      k("Estaciones activas", conDato.length, `/ ${total.length}`, `AEMET ${porF("AEMET")} · AgroCabildo ${porF("AGROCABILDO")}` + (porF("GRAFCAN") ? ` · GRAFCAN ${porF("GRAFCAN")}` : ""));
   }
 
   function renderTop() {
@@ -771,7 +772,7 @@
     const filas = [];
     for (const e of S.est.values()) {
       if (!visible(e) || (txt && !e.nombre.toLowerCase().includes(txt))) continue;
-      const f = { id: e.id, nombre: e.nombre, fuente: e.fuente === "AGROCABILDO" ? "AgroCabildo" : e.fuente, alt: e.alt };
+      const f = { id: e.id, nombre: e.nombre, fuente: NOMBRE_FUENTE(e.fuente), alt: e.alt };
       for (const v of ["ta", "hr", "prec24", "vv", "vmax"]) f[v] = valor(e.id, S.idx, v).v;
       f.dv = valor(e.id, S.idx, "vv").dv ?? null;
       filas.push(f);
@@ -992,7 +993,7 @@
     const e = S.est.get(id);
     if (!e) return;
     $("cajon").classList.remove("oculto");
-    $("cajon-cab").innerHTML = `<h2>${esc(e.nombre)}</h2><div class="meta">${e.fuente === "AGROCABILDO" ? "AgroCabildo" : e.fuente} · código ${esc(e.codigo)} · ${Math.round(e.alt ?? 0)} m · ${e.lat.toFixed(4)}, ${e.lon.toFixed(4)}</div>`;
+    $("cajon-cab").innerHTML = `<h2>${esc(e.nombre)}</h2><div class="meta">${NOMBRE_FUENTE(e.fuente)} · código ${esc(e.codigo)} · ${Math.round(e.alt ?? 0)} m · ${e.lat.toFixed(4)}, ${e.lon.toFixed(4)}</div>`;
     const ult = (S.porEst.get(id) || []).slice(-1)[0];
     const celdas = [["ta", "Temp."], ["hr", "Humedad"], ["prec24", "Prec. 24 h"], ["vv", "Viento"], ["vmax", "Racha"], ["pres", "Presión"]];
     $("cajon-actual").innerHTML = celdas.map(([v, t]) => {

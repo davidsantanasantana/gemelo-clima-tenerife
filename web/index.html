@@ -78,6 +78,10 @@
   <main id="informe">
     <div id="chips" class="solo-movil" data-m="tiempo"></div>
     <div id="kpis" class="kpis-fila" data-d="tiempo" data-m="tiempo"></div>
+    <!-- móvil: símbolos de cada red, en el sitio de la caja del PN Cañadas del Teide -->
+    <div id="hueco-leyenda" data-m="tiempo">
+      <span><i class="sim aemet"></i>AEMET</span><span><i class="sim agro"></i>AgroCabildo</span><span><i class="sim gc"></i>GRAFCAN</span>
+    </div>
 
     <div class="fila-tiles">
       <section class="tile t-mapa" data-d="tiempo" data-m="tiempo">
@@ -127,7 +131,7 @@
     <section class="tile t-info" data-d="info" data-m="filtros">
       <h2>Información</h2>
       <div class="texto-info">
-        <p><b>Fuentes.</b> AEMET OpenData (observación convencional horaria, sin validar) y API Meteo del Cabildo de Tenerife (red AgroCabildo, datos diezminutales agregados a escala horaria). Cartografía: CNIG/IGN y GRAFCAN. Contorno insular: GRAFCAN.</p>
+        <p><b>Fuentes.</b> AEMET OpenData (observación convencional horaria, sin validar) y API Meteo del Cabildo de Tenerife (red AgroCabildo, datos diezminutales agregados a escala horaria) y red de estaciones del Gobierno de Canarias (API de sensores de GRAFCAN, último valor de cada hora; sin lluvia de momento). Cartografía: CNIG/IGN y GRAFCAN. Contorno insular: GRAFCAN.</p>
         <p><b>Actualización.</b> Las fuentes se descargan cada hora. Las horas se muestran en hora canaria.</p>
         <p><b>Superficie interpolada.</b> Inverso de la distancia (IDW) recortado a la costa: potencia 2 con todas las estaciones; en precipitación potencia 3 y radio de 5 km, para que una estación aislada con lluvia no tiña zonas sin dato. Opcionalmente, en temperatura se reduce cada estación a nivel del mar con −6,5 °C/km y se devuelve a la cota del MDT.</p>
         <p><b>PN Cañadas del Teide.</b> Media de las estaciones situadas dentro del Parque Nacional (contorno aproximado) por encima de 1.900 m.</p>
@@ -137,7 +141,7 @@
       </div>
     </section>
 
-    <div class="pie" data-d="tiempo estaciones info">Fuentes: AEMET OpenData · API Meteo del Cabildo de Tenerife (AgroCabildo) · cartografía CNIG/IGN y GRAFCAN.</div>
+    <div class="pie" data-d="tiempo estaciones info">Fuentes: AEMET OpenData · API Meteo del Cabildo de Tenerife (AgroCabildo) · Gobierno de Canarias (sensores GRAFCAN) · cartografía CNIG/IGN y GRAFCAN.</div>
   </main>
 </div>
 

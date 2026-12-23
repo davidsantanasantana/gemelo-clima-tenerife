@@ -333,3 +333,20 @@ body[data-vista="estaciones"] .tabla-caja { max-height: none; }
 .etq-iso { font: 600 10px/1 system-ui, -apple-system, "Segoe UI", sans-serif; color: #c62828; white-space: nowrap;
   translate: -50% -50%; pointer-events: none;
   text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 1px 0 0 #fff, -1px 0 0 #fff, 0 1px 0 #fff, 0 -1px 0 #fff; }
+
+/* estaciones del Gobierno de Canarias (GRAFCAN): rombo */
+.mk.gc .p { border-radius: 2px; transform: rotate(45deg) scale(.9); }
+
+/* móvil: sin caja del PN Cañadas; en su lugar, los símbolos de cada red (la escala sigue en el mapa) */
+#hueco-leyenda { display: none; }
+@media (max-width: 760px) {
+  #kpi-canadas { display: none !important; }
+  #hueco-leyenda { display: flex; justify-content: space-around; align-items: center; gap: 10px; padding: 10px 12px;
+    background: #fff; border: 1px solid var(--borde); border-radius: 8px; font-size: 13px; color: var(--texto); }
+  #hueco-leyenda span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  #hueco-leyenda .sim { display: inline-block; width: 11px; height: 11px; background: #8a96a3; border: 2px solid #fff;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.35); box-sizing: border-box; }
+  #hueco-leyenda .sim.aemet { border-radius: 50%; }
+  #hueco-leyenda .sim.agro { border-radius: 2px; }
+  #hueco-leyenda .sim.gc { border-radius: 2px; transform: rotate(45deg) scale(.9); }
+}
