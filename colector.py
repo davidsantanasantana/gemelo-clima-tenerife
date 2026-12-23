@@ -26,7 +26,7 @@ RAIZ = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, RAIZ)
 
 from almacen import Almacen  # noqa: E402
-from fuentes import aemet, agrocabildo, comun, demo  # noqa: E402
+from fuentes import aemet, agrocabildo, comun, demo, grafcan  # noqa: E402
 from isla import Isla  # noqa: E402
 
 _ISLA = None
@@ -115,6 +115,11 @@ def actualizar(cfg, alm=None, log=print):
         horas_agro = None if alm.hay_obs_de("AGRO:") else 72
         tareas.append(("AGROCABILDO", lambda: agrocabildo.descargar_tiempo_real(
             cfg["agrocabildo"], rutas(cfg)["carpeta"], horas_agro, log)))
+    clave_gc = (os.environ.get("GRAFCAN_API_KEY") or
+                (cfg["grafcan"].get("api_key", "") if cfg.has_section("grafcan") else "")).strip()
+    if clave_gc:
+        diag = not alm.hay_obs_de("GRAFCAN:")
+        tareas.append(("GRAFCAN", lambda: grafcan.descargar(clave_gc, log, diagnostico=diag)))
     def ejecutar(nombre, fn):
         t0 = time.time()
         log(f"[{nombre}] descargando…")
